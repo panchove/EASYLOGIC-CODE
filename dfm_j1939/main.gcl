@@ -1,0 +1,60 @@
+const DFM_TRANSMISSION_ALLOWED = 1;
+const DFM_BAUDS = 250000;
+const DFM_PORT0 = 0;
+const DFM_PORT1 = 1;
+const DFM_RECEPTION_ENABLED = 1;
+const DFM_SIZE_29BIT = 1; // 29-BIT CAN
+
+main()
+{
+    Delay(5000)  // Espera 5 segundos antes de iniciar
+
+    new canMessage[CANMSG]  // Crear mensaje CAN para enviar
+    new canResponse[CANMSG]  // Crear mensaje CAN para recibir respuesta
+
+    canMessage.id = 0x18EAFF00  // Request PGN (0x00EA00) en Broadcast
+    canMessage.idType = DFM_SIZE_29BIT  // ID de 29 bits (J1939)
+    canMessage.dataSize = 3  // El mensaje de solicitud PGN siempre tiene 3 bytes
+
+    // Inicializar el bus CAN
+    CANInit(DFM_BAUDS, DFM_TRANSMISSION_ALLOWED)
+    CANEnableReception(DFM_RECEPTION_ENABLED, DFM_PORT1)
+
+    // Aceptar todos los mensajes de 29 bits
+    CANSetFilter(0, 0, DFM_SIZE_29BIT)
+
+    new res = CANSend(canMessage)  // Enviar la solicitud
+
+    if (!res)
+    {
+        Diagnostics("MESSAGE NOT SEND")  // Si hay error, mostrar mensaje
+        return
+    }
+
+    // Solicitud del PGN 63049 (0xF649)
+    canMessage.data[0] = 0x49F600  // LSB del PGN
+    // canMessage.data[1] = 0xF6  // MSB del PGN
+    // canMessage.data[2] = 0x00  // Reservado (siempre 0)
+
+    new res2 = CANSend(canMessage)  // Enviar la solicitud
+
+    if (!res2)
+    {
+        Diagnostics("MESSAGE NOT SEND")  // Si hay error, mostrar mensaje
+        return
+    }
+
+    // Filtrar solo el PGN 0xF649 para recibir la respuesta
+    CANSetFilter(0x0CF64900, 0x1FFFF000, DFM_SIZE_29BIT)
+
+    // Esperar la respuesta del sensor DFM
+    while (1)
+    {
+        if (CANReceive(canResponse))
+        {
+            Diagnostics("RESPUESTA RECIBIDA:")
+            DiagnosticsHex(canResponse.data, 2)  // Mostrar los 2 bytes recibidos
+            break
+        }
+    }
+}

@@ -1,0 +1,8 @@
+main()
+{
+
+	Delay(300)
+	SetOutputValue(2, 0)
+	Delay(300)
+	SetOutputValue(2, 1)
+}

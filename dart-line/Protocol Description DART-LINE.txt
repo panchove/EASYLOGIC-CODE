@@ -1,0 +1,181 @@
+1. General
+
+Este documento describe el protocolo entre una bomba DRESSER WAYNE y un controlador de sitio en una gasolinera. Sólo se describe el protocolo por encima del protocolo de línea. Del protocolo de línea se recibe una dirección de dispositivo y un búfer con datos. Todo el manejo de errores, p. La verificación de CRC y paridad se realiza en el protocolo de línea.
+
+Cada bomba tiene una dirección de dispositivo (50H-6FH). Una bomba manejará un bloque si el bloque está dirigido a la bomba. La prueba de la dirección del dispositivo se realiza en el protocolo de línea.
+
+El protocolo de línea se describe en el documento "ESPECIFICACIÓN DEL PROTOCOLO DE LÍNEA DART".
+
+La interfaz electrónica se describe en el documento "ESPECIFICACIÓN DEL PROTOCOLO DART-LINE" y en el diagrama de flujo "CONFIGURACIÓN DART".
+
+Los mensajes y datos específicos de la aplicación, enumerados como "RESERVADOS" en esta especificación, se describen en especificaciones de aplicación separadas.
+
+
+1.1 Niveles de protocolo
+
+El protocolo se divide en 3 niveles.
+Nivel 3 Nivel de aplicación.
+Nivel 2 Nivel de protocolo de línea.
+Nivel 1 Nivel electrónico.
+
+El nivel 2 se encarga del sondeo de dispositivos y el transporte de bloques creados por el nivel 3.
+
+El nivel 2 comprueba que un bloque se transmite correctamente. La verificación se realiza con CRC, paridad y número de secuencia de bloque. Si ocurre un error, la retransmisión se maneja en el nivel 2.
+
+En el nivel 3, los bloques se transmiten entre el controlador del sitio y las bombas. Un bloque puede contener una o más transacciones que se especifican en este documento.
+
+Ejemplo de un bloque enviado en la línea de comunicación.
+
+              TRANS              DATA
++-----+------+-----+-----+-----+-----+-----+-------+-------+-----+----+
+| ADR | CTRL |  NO | LNG |  1  |  2  | ... | CRC-1 | CRC-2 | ETX | SF |
++-----+------+----+-----+-----+-----+------+-------+-------+-----+----+
+|  Creado y  |     Creado por nivel 3      |     Creado y enviado     |
+|enviado por |    Enviado por nivel 2      |        por nivel 2       |
+|   nivel 2  |                             |                          |
+*============*=============================*==========================*
+
+
+
+2 PRINCIPIOS
+
+2.1 Control de bombas
+
+2.1.1 Comandos a una bomba
+
+El controlador del sitio puede enviar los siguientes comandos a una bomba.
+
+- RETURN STATUS (RETORNAR ESTADO)
+- RETURN PUMP IDENTITY (RETONAR IDENTIDAD DE LA BOMBA)
+- RETURN FILLING INFORMATION (RETORNAR INFORMAICON DE LLENADO)
+- RESET (REINICIAR)
+- AUTHORIZE (AUTHORIZAR)
+- SUSPEND (SUSPENDER)
+- RESUME (RESUMEN)
+- STOP (DETENER)
+- SWITCH OFF (APAGAR)
+
+
+RETORNAR ESTADO:
+La bomba devolverá información de estado. Esta es una solicitud global que hará que la bomba devuelva la transacción "Estado de la bomba" y "Estado de la boquilla y precio de llenado".
+
+El controlador del sitio utiliza este comando cuando se conecta una bomba por primera vez o después de una falla de comunicación. Durante el funcionamiento normal, la bomba envía la transacción "Estado de la bomba" y la transacción "Estado de la boquilla y precio de llenado" cuando cambia de estado.
+
+
+RETORNAR IDENTIDAD DE LA BOMBA:
+La bomba devolverá la identidad de la bomba en la transacción "Identidad de la bomba". El controlador del sitio solo manejará bombas que se prueben junto con el controlador del sitio. No es necesario utilizar este comando en funcionamiento normal.
+
+
+REINICIAR:
+La bomba borra la pantalla y variables como el volumen llenado y la cantidad llenada.
+
+AUTORIZAR:
+Autorización de la bomba. La bomba ahora estará lista para comenzar el llenado. La orden puede llegar antes o después de retirar una boquilla.
+
+SUSPENDER:
+Este comando se utiliza para detener temporalmente un llenado, p.e. cuando se pierde el contacto con un dispositivo de identificación del vehículo. Es un comando que detendrá el llenado, pero el estado de la bomba principal seguirá siendo AUTORIZADO o LLENANDO.
+
+REANUDAR:
+Este comando se utiliza para reactivar la bomba nuevamente, p.e. cuando se restablece el contacto con un Dispositivo de Identificación Vehicular.
+
+
+DETENER: La bomba pasa al llenado completado. Si el llenado estuviera en marcha, se detiene.
+
+APAGAR:
+Apagar la bomba. El comando se utiliza cuando la estación se está cerrando o si hay un error en la bomba.
+
+
+
+2.1.2 Estado de la bomba
+
+El estado de la bomba se envía al controlador del sitio con la transacción "Estado de la bomba".
+
+
+La bomba tiene el siguiente estado:
+
+- PUMP NOT PROGRAMMED  (BOMBA NO PROGRAMADA)
+- RESET (REINICIAR)
+- AUTHORIZED (SUSPENDED)  (AUTORIZADO - SUSPENDIDO)
+- FILLING (SUSPENDED) (LLENADO - SUSPENDIDO)
+- FILLING COMPLETED (LLENADO - COMPLETADO)
+- MAX AMOUNT/VOLUME REACHED CANTIDAD MAXIMA/VOLUMEN ALCANZADO
+- SWITCHED OFF (APAGADO)
+
+Un cambio de estado es causado por un comando del controlador del sitio o por una acción en la bomba, p.e. boquilla adentro
+
+
+
+
+2.2 Datos de la bomba
+Los datos se envían espontáneamente en caso de cambio o a petición del responsable del sitio.
+
+Datos espontáneos:
+
+- Cambio de estado
+- Entrada/salida de boquilla
+- Seleccionar el número de boquilla lógico
+- Cambio de volumen o cantidad llenada
+
+Estado de la bomba
+El estado de la bomba se envía al controlador del sitio con la transacción "Estado de la bomba".
+
+La bomba tiene el siguiente estado:
+
+- PUMP NOT PROGRAMMED  (BOMBA NO PROGRAMADA)
+- RESET (REINICIAR)
+- AUTHORIZED (SUSPENDED)  (AUTORIZADO - SUSPENDIDO)
+- FILLING (SUSPENDED) (LLENADO - SUSPENDIDO)
+- FILLING COMPLETED (LLENADO - COMPLETADO)
+- MAX AMOUNT/VOLUME REACHED CANTIDAD MAXIMA/VOLUMEN ALCANZADO
+- SWITCHED OFF (APAGADO)
+
+Un cambio de estado es causado por un comando del controlador del sitio o por una acción en la bomba.
+p.ej. boquilla hacia adentro.
+
+
+2.3 Volumen y cantidad de manipulación
+Es importante que la pantalla en el controlador del sitio tenga el mismo valor que la pantalla en la bomba. El controlador del sitio no realiza ningún cálculo, toma el volumen y la cantidad que se recibe de la bomba y lo muestra en la pantalla. La bomba envía los datos solo cuando se cambia un valor o si el controlador del sitio lo solicita.
+
+Los datos se envían en la transacción "Volumen y cantidad abastecidos". El cambio normalmente ocurre durante un empaste. Tenga en cuenta que al restablecer los contadores de volumen y cantidad, la transacción se envía con valor = 0.
+
+Por seguridad, el controlador del sitio puede solicitar a la bomba que envíe la transacción "Volumen y cantidad llenados" al final del llenado.
+
+2.4 Manejo de Precios
+El precio unitario que se utilizará para un llenado se envía desde el controlador del sitio con la transacción "Actualización de precio". En este documento se llama precio de llenado. La bomba recibe un precio de llenado por cada número de boquilla. Si la bomba tiene más de un número de boquilla lógico, debe haber precios para todas las boquillas; de lo contrario, se ignora toda la transacción. Si hay más precios que boquillas, se aceptan los precios pero se ignoran los precios sin boquilla.
+
+El precio de llenado se envía solo cuando se cambia el precio o si una bomba está encendida o puesta a cero. Una bomba puesta a cero permanece en estado "bomba no programada" hasta que se recibe un precio unitario.
+
+La bomba no acepta un nuevo precio unitario una vez iniciado el llenado.
+
+
+2.5 Grados y números de boquillas
+La bomba funcionará únicamente con el número de boquilla. El controlador del sitio maneja el número de boquilla de grado de conexión.
+
+En este documento, "número de boquilla" significa un número de boquilla lógico y no una boquilla física. Una bomba mezcladora, p.e. con una boquilla y tres botones de selección de grado tiene tres números de boquilla lógicos.
+
+Con la transacción "Números de boquillas permitidos", el controlador del sitio puede seleccionar los números de boquillas en una bomba que puede usarse para el llenado. Un comando de autorización solo autoriza los números de boquillas permitidos. Normalmente se permiten todas las boquillas existentes. Si se permiten las mismas boquillas en cada llenado de una bomba, no es necesario enviar una nueva transacción para cada autorización. La bomba utilizará la última información recibida sobre las boquillas permitidas.
+
+
+2.6 Cantidad/volumen preestablecido
+El controlador del sitio envía el volumen preestablecido en la transacción "Volumen preestablecido" o la cantidad preestablecida en la transacción "Cantidad preestablecida". La bomba detiene el llenado cuando se alcanza el valor preestablecido.
+
+Un valor preestablecido se utiliza sólo durante un llenado. El valor se restablece cuando la bomba ha realizado un reinicio causado por un comando de reinicio.
+
+Es posible enviar un nuevo valor preestablecido durante un llenado. La bomba siempre utiliza el último valor recibido. Si el controlador del sitio envía primero el volumen preestablecido 100 y luego, durante el llenado, envía la cantidad preestablecida 50, la bomba detiene el llenado en la cantidad 50. Si la cantidad ya es superior a 50, el llenado se detiene inmediatamente.
+
+El valor preestablecido para la cantidad y el volumen se restablece a un valor predeterminado cuando la bomba recibe el comando RESET.
+
+Si se detiene un llenado debido a que se alcanzó el valor preestablecido, el estado enviado en la transacción "Estado de la bomba" será "cantidad/volumen máximo alcanzado" en lugar de "llenado completado".
+
+
+2.7 Identidad de la bomba
+Con un comando, el controlador del sitio puede solicitar una identidad a la bomba. La bomba devuelve la identidad en la transacción "Identidad de la bomba". La identidad consta de 10 dígitos.
+
+Dígitos 1-4: Identidad del fabricante. La identidad debe recibirse de Wayne/Dresser para usarla en el programa de la bomba.
+
+Dígitos 5-6: Tipo de bomba dentro de un fabricante. Además, este número debe recibirse de Wayne/Dresser.
+
+Dígito 7-10: Versión del programa. De uso gratuito por parte de los fabricantes.
+
+El dígito 1 es MSB
+

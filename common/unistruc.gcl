@@ -1,0 +1,86 @@
+//sending test data for a sample parsing of the universal user array data structure
+//Generating a descriptor for a user array parameters group of the universal structure
+//flag of a numeric data type (=1 - numbers, =0 - string)
+//amount of elements: length in bytes (0 to 127) for a string, 1 to 8 for numbers
+//memory size for a number: 0, 1, 2, 4 or 8 (not taken into account for string data type) 
+makeDescriptor(numbers, count, size)
+{
+    const maxSymbols = 127;
+    const maxNumbers = 8;
+    if (numbers)
+    {    
+        if (count > maxNumbers)
+            count = maxNumbers;
+
+        if (count < 1)
+            count = 1;
+
+        if (size < 0)
+        size = 0;
+
+        if (size == 3)
+            size = 4;
+
+        if (((size > 4) && (size < 8)) || (size > 8))
+            size = 8;
+    }
+    else
+    {
+        if (count > maxSymbols)
+            count = maxSymbols;
+
+        if (count < 0)
+            count = 0;
+    }
+
+    return ((numbers == 0) << 7) + (numbers ? ((count - 1) << 4) + size : count);
+}
+
+main()
+
+    const bufLen = 64;                      //maximum array length
+    new buf{bufLen};                        //array contents
+    new len;                                //current length
+    buf{len++} = 0x7F;                      //data type - universal structure
+    buf{len++} = makeDescriptor(1, 4, 1);   //Descriptor for group 0 parameters: "numbers" data type, amount is 4, memory size for a number is 1 byte
+    buf{len++} = 0x40;                      // upar0=64
+    buf{len++} = 0x00;                      // upar1=0
+    buf{len++} = 0x01;                      // upar2=1
+    buf{len++} = 0xFF;                      // upar3=255
+    buf{len++} = makeDescriptor(0, 11, 0);  // Descriptor for group 1 parameters: "string" data type, string size is 11 bytes
+    buf{len++} = 'Z';                       // Upar4= «Z075270G2M0»
+    buf{len++} = '0';
+    buf{len++} = '7';
+    buf{len++} = '5';
+    buf{len++} = '2';
+    buf{len++} = '7';
+    buf{len++} = '0';
+    buf{len++} = 'G';
+    buf{len++} = '2';
+    buf{len++} = 'M';
+    buf{len++} = '0';
+    buf{len++} = makeDescriptor(1, 3, 0);   //Descriptor for group 2 parameters: "numbers" data type, amount is 3, memory size for a number is 0 bytes (so upar5, upar6, upar7 parameters are not transmitted)
+    buf{len++} = makeDescriptor(1, 1, 2);   //Descriptor for group 3 parameters: "numbers" data type, amount is 1, memory size for a number is 2 bytes
+    buf{len++} = 0x10;                      // Upar8=16
+    buf{len++} = 0x00;
+    buf{len++} = makeDescriptor(1, 2, 4);   //Descriptor for group 4 parameters: "numbers" data type, amount is 2, memory size for a number is 4 bytes
+    new num[1];                             //array for a 4-byte number
+    num[0] = 1234567890;
+    swapBuf(num, 4);                        //as the order on the server is little-endian
+    new i;                                  //counter
+    for (i = 0; i < 4; i++)
+        buf{len++} = num{i};                // upar9=1234567890
+
+    num[0] = 0x76543210;                    // =1985229328
+    swapBuf(num, 4);
+    for (i = 0; i < 4; i++)
+        buf{len++} = num{i};                // upar10=1985229328
+    
+    Diagnostics("user array length=%d: 0x", len);
+    DiagnosticsHex(buf, len);               // the result: 7F31400001FF8B5A30373532373047324D302002100014D202964910325476
+    const USER_ARRAY_TAG = 0x6A;
+    TagWriteArray(USER_ARRAY_TAG, len, buf);
+}
+
+
+

@@ -1,0 +1,317 @@
+//Definiciones varias
+//===================
+const EOL                      = '\0'                //Determina el fin del string
+const PORT_RS485               = 2                   //Puerto a leer
+const PORT_BAUDS               = 9600                //Baudios
+const PORT_READ_TIMEOUT        = 3000                //Timeout para esperar respuesta de la sonda
+const PORT_BUFFER_SIZE         = 256                 //Tamaño del buffer
+
+const CR                       = 0x0D                //Return
+const LF                       = 0x0A                //Line Feed
+const MAX_LEN_LINE             = 64                  //64 * 4 = 256 Bytes
+const MAX_TOKENS               = 6                   //Numero maximo de tokens
+const MAX_VARS                 = 5                   //Numero maximo de variables a guardar en el tag array por cada sonda
+const MAX_VAR_SIZE             = 4                   //Tamaño en bytes de las variables
+const CMD_TAG_USER_ARRAY       = 0x6A                //Puntero al tag array del device
+const DATA_UNIVERSAL_STRUC     = 0x7F                //Data type - universal structure
+
+const DATA_US_NUMBERS          = 0x01                //Numerico
+const DATA_US_STRING           = 0x00                //Cadena
+
+const DATA_US_SIZE_0           = 0x00                //0 Byte
+const DATA_US_SIZE_1           = 0x01                //1 Byte
+const DATA_US_SIZE_2           = 0x02                //2 Bytes
+const DATA_US_SIZE_4           = 0x04                //4 Bytes
+const DATA_US_SIZE_8           = 0x08                //8 Bytes
+
+const MAX_PROBES_PER_GROUP     = 3                   //Cantidad de Sensores por grupo
+const MAX_SONDAS               = 16                  //Array de Sondas
+
+const MAX_PROBES_PER_GROUP     = 4                   //Cantidad de Sensores por grupo
+const MAX_SONDAS               = 4                   //Array de Sondas
+
+//==================
+// Logica principal
+//==================
+main()
+{
+
+    new bOK = PortInit(PORT_RS485, PORT_BAUDS, PORT_BUFFER_SIZE)
+    if (bOK == 0) //Fail
+    {
+        Diagnostics( "ERROR => Se encontro un problema al inicializar el puerto RS485" )
+        return 
+    }
+    Diagnostics( "Se ha inicializado el puerto RS485" )
+
+    //Solicitamos un request a cada sonda
+    new sonda[MAX_SONDAS][] = [
+        "M58653\r","M56987\r","M56978\r","M56979\r"
+    ]
+
+    //Cuantos grupos
+    new groups = MAX_SONDAS / MAX_PROBES_PER_GROUP
+    new remainder = MAX_SONDAS % MAX_PROBES_PER_GROUP
+
+    //Recorremos las sondas por su comando
+    for(new i=0; i < groups; i++ )
+    {
+        //Preparamos el buffer para el TagArray
+        new tag_array[MAX_VARS * MAX_PROBES_PER_GROUP]
+        //Lo usamos para mover el puntero
+        new offset = 0
+        Diagnostics("Grupo de Sondas %d", i)
+        for (new j = i * MAX_PROBES_PER_GROUP; j < (i + 1) * MAX_PROBES_PER_GROUP; j++) {
+            new response[MAX_LEN_LINE]
+            SendCommand(sonda[j], response)
+
+            //Tags (solo usaremos temperature, level, water, density)
+            new tag_address = 0
+            new tag_status = 0
+            new tag_temperature = 0
+            new tag_level = 0
+            new tag_water = 0
+            new tag_checksum = 0
+            new tag_density = 0
+
+            //Parseamos el response
+            new opcion = 0
+            while (opcion < MAX_TOKENS)
+            {
+                new token[MAX_LEN_LINE]
+                if(opcion == 0)
+                    Parser( response, '=', token )
+                else
+                    Parser( response, '=', token )
+                switch(opcion) {
+                    case 0:
+                        tag_address = atoi( token )
+                    case 1:
+                        tag_status = atoi( token )
+                    case 2:
+                        tag_temperature = atoi( token )
+                    case 3:
+                        tag_level = atof( token )
+                    case 4:
+                        tag_water = atof( token )
+                    case 5:
+                        tag_checksum = atoi( token )
+                }
+                //Siguiente opcion
+                opcion++ 
+
+            } //while MAX_TOKENS
+            
+            //Convertimos a Little-Endian
+            //ante de enviarlo al TagArray
+            tag_array[offset + 0] = ConvertLE( tag_address )
+            tag_array[offset + 1] = ConvertLE( tag_temperature )
+            tag_array[offset + 2] = ConvertLE( tag_level )
+            tag_array[offset + 3] = ConvertLE( tag_water )
+            tag_array[offset + 4] = ConvertLE( tag_density )
+
+            //Mostramos las variables de la sonda actual
+            // for(new i = 0; i < MAX_VARS; i++)
+            // {
+            //   Diagnostics( "Valor del Tag[%d] => %d", offset + i, tag_array[offset + i] )
+            // }
+            offset += MAX_VARS
+
+            //Se envia comando a la sonda
+            new pos = LenStr( sonda[j] ) - 1 //Restamos CR
+            // Diagnostics( "===================================" )
+            // Diagnostics( "Fin de lectura en la sonda %s", SubStr( sonda[i],  pos ) )
+
+        } // for sondas
+
+        //Convert to Universal Descriptor
+        //-------------------------------
+        new tag_array_descriptor{MAX_LEN_LINE}
+        // i es el grupo
+        new tag_array_descriptor_len = ConvertToUniversalDescriptor(tag_array, i, MAX_VARS * MAX_VAR_SIZE * MAX_PROBES_PER_GROUP, tag_array_descriptor)
+
+        Diagnostics("Array Descriptor Len =>> %d", tag_array_descriptor_len)
+        DiagnosticsHex(tag_array_descriptor)
+     
+        //Se envia como TAG
+        new res = TagWriteArray( CMD_TAG_USER_ARRAY, tag_array_descriptor_len, tag_array_descriptor )
+
+    } //for groups
+
+    if(remainder > 0){
+
+        //Preparamos el buffer para el TagArray
+        new tag_array[MAX_VARS * MAX_PROBES_PER_GROUP]
+        //Lo usamos para mover el puntero
+        new offset = 0
+
+        Diagnostics("Grupo de Sondas Residual")
+        for (new j = groups * remainder; j < groups * remainder + remainder; j++) {
+            new response[MAX_LEN_LINE]
+            SendCommand(sonda[j], response)
+
+            //Tags (solo usaremos temperature, level, water, density)
+            new tag_address = 0
+            new tag_status = 0
+            new tag_temperature = 0
+            new tag_level = 0
+            new tag_water = 0
+            new tag_checksum = 0
+            new tag_density = 0
+
+            //Parseamos el response
+            new opcion = 0
+            while (opcion < MAX_TOKENS)
+            {
+                new token[MAX_LEN_LINE]
+                if(opcion == 0)
+                    Parser( response, '=', token )
+                else
+                    Parser( response, '=', token )
+                switch(opcion) {
+                    case 0:
+                        tag_address = atoi( token )
+                    case 1:
+                        tag_status = atoi( token )
+                    case 2:
+                        tag_temperature = atoi( token )
+                    case 3:
+                        tag_level = atof( token )
+                    case 4:
+                        tag_water = atof( token )
+                    case 5:
+                        tag_checksum = atoi( token )
+                }
+                //Siguiente opcion
+                opcion++ 
+
+            } //while MAX_TOKENS
+            
+            //Convertimos a Little-Endian
+            //ante de enviarlo al TagArray
+            tag_array[offset + 0] = ConvertLE( tag_address )
+            tag_array[offset + 1] = ConvertLE( tag_temperature )
+            tag_array[offset + 2] = ConvertLE( tag_level )
+            tag_array[offset + 3] = ConvertLE( tag_water )
+            tag_array[offset + 4] = ConvertLE( tag_density )
+
+            //Mostramos las variables de la sonda actual
+            // for(new i = 0; i < MAX_VARS; i++)
+            // {
+            //   Diagnostics( "Valor del Tag[%d] => %d", offset + i, tag_array[offset + i] )
+            // }
+            offset += MAX_VARS
+            //Se envia comando a la sonda
+            new pos = LenStr( sonda[j] ) - 1 //Restamos CR
+            // Diagnostics( "===================================" )
+            // Diagnostics( "Fin de lectura en la sonda %s", SubStr( sonda[j],  pos ) )
+
+        } // for sondas
+
+        //Convert to Universal Descriptor
+        //-------------------------------
+        new tag_array_descriptor{MAX_LEN_LINE}
+        new tag_array_descriptor_len = ConvertToUniversalDescriptor(tag_array, groups, MAX_VARS * MAX_VAR_SIZE * remainder, tag_array_descriptor)
+
+        Diagnostics("Array Descriptor Len =>> %d", tag_array_descriptor_len)
+        DiagnosticsHex(tag_array_descriptor)
+     
+        //Se envia como TAG
+        new res = TagWriteArray( CMD_TAG_USER_ARRAY, tag_array_descriptor_len, tag_array_descriptor )
+    }
+
+}
+//SendCommand(comando_sonda)
+//Envia el comando a la sonda especificada
+//========================================
+SendCommand(comando_sonda[], response{}){
+
+    //Se envia comando a la sonda
+    //===========================
+    new pos = LenStr( comando_sonda )
+    //Diagnostics( "Enviando comando a la sonda %s, espere por favor...", SubStr(comando_sonda, pos-1) )
+    new bOK = PortWrite( PORT_RS485 , comando_sonda , pos )
+    //Diagnostics( "Respuesta del puerto %d", bOK )
+    if(!bOK) //Fail
+    {
+        Diagnostics("ERROR => La sonda %s no pudo recibir el comando.", SubStr(comando_sonda, pos-1) )
+    }
+    //Obtenemos la respuesta de la sonda
+    //==================================
+    ResponseSonda( PORT_RS485, PORT_READ_TIMEOUT, response )
+    Diagnostics("Response %s => %s => Len %d", SubStr(comando_sonda, pos-1), response, LenStr(response) )
+
+}
+
+// ResponseDevice(in port_sonda, in port_read_timeout, out response) -> void
+// Devuelve la respuesta del dispositivo en un buffer
+// lineal sin CRLF
+// =========================================================================
+ResponseSonda( port_sonda, port_read_timeout, response{} )
+{
+    new value = 0
+    new count = 0
+    //Mientas haya datos en el buffer del puerto
+    while( PortRead(port_sonda, value, port_read_timeout) )
+    {
+        //Diagnostics( "Value => %s", value )
+        //Ignoramos CRLF
+        //==============
+        if (!(value == CR || value == LF))
+        {
+            response{count} = value
+            count++
+        }
+    }
+    response{count} = EOL
+    return
+}
+
+// ConvertToUniversalDescriptor(IN tag_array_buffer, IN tag_array_size, IN/OUT buffer_return)
+// tag_array_buffer --> el buffer que contiene los valores de cada una de las sondas
+// tag_array_size --> el tamaño del array
+// buffer_return --> el buffer de retorno que contiene el descriptor universal
+ConvertToUniversalDescriptor(tag_array_buffer{}, groups, tag_array_size, buffer_return{})
+{
+    new i=0
+    new total = 0
+    new is_head = 0
+
+    new group[1]
+    group[0] = groups
+
+    buffer_return{i++} = DATA_UNIVERSAL_STRUC
+
+    // Reservado SendFueling
+    // =====================
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 7, DATA_US_SIZE_0)
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0)
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 4, DATA_US_SIZE_0)
+
+    //Se envia el grupo al que pertenece los sensores
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 1, DATA_US_SIZE_1)
+    buffer_return{i++} = group{3}
+
+    for(new j = 0; j < tag_array_size; j++)
+    {
+        //Valor de un nueva SONDA cada 16 bytes
+        if ( (j % (MAX_VARS*MAX_VAR_SIZE) ) == 0 )
+        {
+            if (is_head == 1)
+            {
+                //Add reserved variables
+                //======================
+                buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0)
+            }
+            buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, MAX_VARS, DATA_US_SIZE_4)
+        }
+        //Diagnostics("Value i=%d, Value j=%d =>  %x", i, j, tag_array_buffer{j} )
+        buffer_return{i++} = tag_array_buffer{j}
+        is_head = 1
+    }
+    //Var reservadas
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0)
+
+    total = i
+    return total
+}

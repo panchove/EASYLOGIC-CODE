@@ -1,0 +1,183 @@
+// =========================================================
+//                  CONFIGURACIÓN DE CONSTANTES GLOBALES
+// =========================================================
+const SERIAL_PORT_INDEX = 0     
+const BAUD_RATE         = 19200  
+const PARITY            = 1     // 1 = ODD Parity (Requerido por CIU Plus) [cite: 222-223]
+const STOP_BITS         = 0     // 0 = 1 Stop Bit
+
+// index – used port index: 0 - RS232-0; 1 - RS232-1; 2 - RS485.
+// speed – port baud rate, bit per sec: for example, 9600 bit/s.
+// bufSize – port buffer size, bytes.
+// stopBits – number of stop bits (optional): 0 - 1 stop bit (value by default); 1 - 2 stop bits.
+// parity – parity setting (optional): 0 – not used (value by default); 1 - ODD; 2 - EVEN.
+
+const CIU_PLUS_ADDR     = 41
+const MODBUS_FUNC_READ  = 0x03
+
+// Constantes de dirección Fija (RTC)
+const YEAR_ADDR         = 521 // Dirección Modbus Fija
+const MONTH_ADDR        = 522 
+const DAY_ADDR          = 523
+const RTC_LENGTH        = 1  // Cada entidad RTC es 1 registro de 16-bit
+
+// Buffer de comunicación y códigos de retorno
+const BUF_SIZE = 256
+new tx_buf{BUF_SIZE}
+new rx_buf{BUF_SIZE}
+
+const MODBUS_READ_SUCCESS = 1
+const MODBUS_READ_TIMEOUT = 0
+const MODBUS_READ_CRC_ERROR = -1
+
+
+// =========================================================
+//          FUNCIONES DE COMUNICACIÓN
+// =========================================================
+
+// La función read_modbus_data permanece igual, pero se usa con la dirección fija.
+
+read_modbus_data(slave_addr, start_addr, num_regs, data_out[], expected_bytes)
+{
+ new bytes_read = 0
+ new modbus_crc_calc = 0
+ new modbus_crc_read = 0
+ new i = 0
+ new temp_byte = 0
+
+ // -- 1. Construir la solicitud Modbus (8 bytes) --
+ new tx_buf{8}
+ tx_buf{0} = slave_addr
+ tx_buf{1} = MODBUS_FUNC_READ
+ tx_buf{2} = (start_addr >> 8) & 0xFF
+ tx_buf{3} = start_addr & 0xFF
+ tx_buf{4} = 0x00
+ tx_buf{5} = num_regs & 0xFF
+
+ // -- 2. Calcular y adjuntar CRC --
+ modbus_crc_calc = CRC16(tx_buf, 6)
+ tx_buf{6} = modbus_crc_calc & 0xFF
+ tx_buf{7} = (modbus_crc_calc >> 8) & 0xFF
+
+ // -- 3. Enviar Solicitud --
+ PortWrite(SERIAL_PORT_INDEX, tx_buf, 8) 
+ 
+ Delay(10000) // Pequeño retraso para la respuesta
+ 
+ // -- 4. Leer Respuesta --
+ for(i=0; i < expected_bytes; i++)
+ {
+  if (PortRead(SERIAL_PORT_INDEX, temp_byte, 1000))
+  {
+   rx_buf{bytes_read} = temp_byte
+   bytes_read++
+  }
+  else
+  {
+   return MODBUS_READ_TIMEOUT
+  }
+ }
+
+ if (bytes_read < expected_bytes)
+ {
+  return MODBUS_READ_TIMEOUT
+ }
+
+ // -- 5. Validar CRC --
+ modbus_crc_calc = CRC16(rx_buf, bytes_read - 2)
+ modbus_crc_read = rx_buf{bytes_read - 2} | (rx_buf{bytes_read - 1} << 8)
+
+ if (modbus_crc_calc != modbus_crc_read)
+ {
+  return MODBUS_READ_CRC_ERROR
+ }
+
+ // -- 6. Extraer Dato (El dato de 16-bit está en la posición 3) --
+ data_out[0] = getIntFromBuf(rx_buf, 3)
+
+ return MODBUS_READ_SUCCESS
+}
+
+
+// =========================================================
+//       FUNCIÓN DE LECTURA DE RTC
+// =========================================================
+process_read_rtc_entity(name[], addr, length)
+{
+ new res_code = 0
+ new expected_bytes = 0
+ new data_raw[1] = 0
+ new value_read = 0
+  
+  // Para 1 registro (Length=1) -> 3 (header) + 2 (data) + 2 (CRC) = 7 bytes
+ expected_bytes = 3 + (length * 2) + 2 
+
+ // Llamada a la función de lectura usando la dirección fija (addr)
+ res_code = read_modbus_data(CIU_PLUS_ADDR, addr, length, data_raw, expected_bytes)
+
+ if (res_code == MODBUS_READ_SUCCESS)
+ {
+  value_read = data_raw[0] 
+  Diagnostics("%s (Addr %d): %d (Valido)", name, addr, value_read)
+  return value_read
+ }
+ else if (res_code == MODBUS_READ_CRC_ERROR)
+ {
+  Diagnostics("%s (Addr %d): Fallo de CRC", name, addr)
+ }
+ else 
+ {
+  Diagnostics("%s (Addr %d): Fallo de Lectura/Timeout", name, addr)
+ }
+  
+ return 0
+}
+
+// -----------------------------------------------------------------
+// FUNCIÓN PRINCIPAL DE ORQUESTACIÓN DEL RTC
+// -----------------------------------------------------------------
+read_and_display_rtc()
+{
+ new year, month, day, hour, minute, second
+
+  Diagnostics("--- LECTURA DE FECHA/HORA (CIU PLUS) ---")
+  
+  // El argumento tank_number se omite porque la dirección es fija.
+  year = process_read_rtc_entity("Año", YEAR_ADDR, RTC_LENGTH)
+  month = process_read_rtc_entity("Mes", MONTH_ADDR, RTC_LENGTH)
+  day = process_read_rtc_entity("Día", DAY_ADDR, RTC_LENGTH)
+
+  // Opcional: Leer la hora, minutos y segundos (añadirían 3 llamadas más)
+  // hour = process_read_rtc_entity("Hora", 524, RTC_LENGTH)
+  // minute = process_read_rtc_entity("Minuto", 525, RTC_LENGTH)
+  // second = process_read_rtc_entity("Segundo", 526, RTC_LENGTH)
+  
+  Diagnostics("--- RESUMEN CIU PLUS ---")
+  Diagnostics("FECHA: %d/%d/%d", day, month, year)
+  Diagnostics("---------------------------------")
+}
+
+
+// =========================================================
+//          PUNTO DE ENTRADA MAIN
+// =========================================================
+main() {
+ new res_init = 0
+
+ // Inicializar el puerto RS-232
+ res_init = PortInit(SERIAL_PORT_INDEX, BAUD_RATE, BUF_SIZE, STOP_BITS, PARITY)
+
+ if (res_init == 1)
+ {
+  Diagnostics("INFO: Puerto RS-232 (Index %d) inicializado: %d N81.", SERIAL_PORT_INDEX, BAUD_RATE)
+
+    // Solo leer la fecha
+  read_and_display_rtc()
+
+    // Las llamadas a process_and_display_tank_data(1, 2, 3) fueron eliminadas.
+ }
+ else
+ {
+  Diagnostics("FATAL: Fallo al inicializar el puerto RS-232 (Index %d).", SERIAL_PORT_INDEX)
+ }
+}

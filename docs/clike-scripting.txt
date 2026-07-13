@@ -1,0 +1,4041 @@
+C-like scripting language is used for scripts programming in Configurator. It has some special features in operation that will be considered in current manual.  
+Structure of the program
+
+Any program should contain “entry” function MAIN that will be called when a script is started from the algorithm. After leaving main function the script is completed and all variables are erased, that is why if data is needed to be saved between iterations of the script, it is recommended to use global variables in the algorithm.
+Code
+
+main()
+
+{
+
+    Diagnostics("Hello world")
+
+}
+
+Differences from C-language:
+
+    no headers are required;
+    ";" symbols are optional except when several expressions are written in one line;
+    if function consists of one instruction, brackets {} are not required;
+    if the result of the function is not used in expressions and assignments, brackets for function arguments can be omitted.
+
+
+Variables declaration
+
+32-bit signed integer variables are used in the language.
+
+Big-endian format of reading is used inside variables (older bytes come first). To declare a new variable, new operator followed with the name of the variable is used. Variables should be declared before being used in expressions. Also, variable value can be initialized when being declared:
+Code
+
+main()
+
+{
+
+    new j = 35  //Declaration and initialization of variable j
+
+    new res     //Declaration of variable res
+
+    res = j + 5
+
+    Diagnostics("Result %d", res)
+
+}
+
+const operator is used for declaring constants :
+Code
+
+const STATE_NOT_CONNECTED = 0
+
+
+Arrays and strings
+
+The language supports single-dimensional and multi-dimensional arrays.
+
+Index linking starts with 0 element. An array is a sequence of 32-bit words, access to which is provided with square brackets []. Each word consists of 4 bytes, that is why you can use byte-serial access with the help of curly braces {} to decrease memory consumption. It allows to use an array as a sequence of bytes. As well as regular variables, an array can be declared as a constant and/or can be initialized.
+Code
+
+const PORT_BUF_SIZE = 245
+
+new oBuf{PORT_BUF_SIZE} //Array declaration with a size of 245 bytes and memory consumption of 245/4 => 62 elements (32-bit words)
+
+new cBuf[10] //Array declaration with a size of 10 elements 32-bit words), which is 10*4 => 40 bytes
+
+new const fMap_fAttr[2] = [0x20000, 0x50000] // Declaration of constant array with its initialization
+
+Examples of access to array elements:
+Code
+
+oBuf{0} = 2          //Value 2 assignment to 0 byte of an array
+
+oBuf[1] = 0x5028100  // Value 0x5028100 assignment to the 1st element of the same array, it will be equivalent to the following actions:
+
+                     //oBuf{4} = 0x05
+
+                     //oBuf{5} = 0x02
+
+                     //oBuf{6} = 0x81
+
+                     //oBuf{7} = 0x00
+
+cBuf{1} = 0x5        // Equivalent to the following record (attention, 4 bytes are recorded at once): cBuf[0] = 0x00050000
+
+Multi-dimensional arrays include references to subarrays. Each subarray may have a different length. Here are examples of 2-dimensional arrays declaration:
+Code
+
+new a[4][3] //4 lines each having 3 columns
+
+new e[2][] = [ "OK", "Cancel" ] // 2-dimensional array with subarrays with different length. e[1][5] contains letter "l", but e[0][5] is invalid element, as subarray length is equal to 3 ("O", "K", "\0")
+
+sizeof operator is used for finding a size of an array. It returns the number of elements (32-bit words), but not bytes. For multi-dimensional arrays, calling of such operator with array name without brackets will return the main dimensions, with brackets – subarray dimensions:
+Code
+
+new matrix[3][2] = { { 1, 2 }, { 3, 4 }, { 5, 6 } }
+
+Diagnostics("%d %d", sizeof matrix, sizeof matrix[]); //Diagnostics will show a line 3 2
+
+Lines represent single-dimensional arrays.
+
+
+Functions
+
+To declare a function, enter its name, accepted arguments and its body in curly braces. The order of a function declaration is not important. A function can both return values (return <value> operator  is used), or not return them.
+Code
+
+main()
+
+{
+
+    new res = myFunc(3, 5)
+
+    Diagnostics("Result %d", res) //Diagnostics will show a line Result 10
+
+}
+
+ 
+
+//Custom function
+
+myFunc(a, b)
+
+{
+
+    a += 2
+
+    return a + b //Returning value
+
+}
+
+As a default, arguments are sent to function by value, meaning that any changes of the value in the function will not affect the value of the source variable. But they can also be sent by reference. & operator is used when arguments are declared:
+Code
+
+//Custom function
+
+myFuncRef(&a, b) //Argument a will be sent by reference, argument b will be sent by value
+
+{
+
+    ...
+
+}
+
+Array are sent to function automatically only by reference. In order to do this you should enter array variable when declaring the arguments:
+Code
+
+myArrayFunc(buf{}, size)
+
+{
+
+    for(new i = 0; i < size; i++)
+
+        Diagnostics("Buf[%d] = %d", i, buf{i})
+
+}
+
+ 
+
+main()
+
+{
+
+    new buf{3} = {1, 2, 3}
+
+    myArrayFunc(buf, 3)
+
+}
+
+
+Rational numbers 
+
+Current scripting language build doesn’t support operations with rational numbers. Only integer operations can be used. Example of integer operations for calculation of expression Pressure=Р*5,5-101,3 kPa and its translation to psi with rounding to whole numbers:
+Code
+
+// ioBuf{7} - array element with encoded pressure value received from the sensor
+
+p = (ioBuf{7}*5500 - 101300) * 145 / 100000
+
+p += 5
+
+p /= 10
+
+Diagnostics("Pressure is %d psi", p) //If ioBuf{7}==57, precise value equals to 30,777008 psi; As a result of shown method, diagnostics will show Pressure is 31 psi
+
+Information
+	Rational numbers became available from the pawn <float> library starting with Configurator version 5.1.05 and firmware version 44.3.
+Built-in functions of scripting language
+
+Scripting language provides built-in functions for co-operation with peripheral devices, variables, tags of the protocol.
+Diagnostics is a function of diagnostics messages output
+
+The function shows messages in troubleshooting. To see these messages in Configurator, tick Algorithm and script diagnostics parameter. To show numbers and values of variables symbol % with modifiers is used:
+
+    %d - showing numbers in decimal format;
+    %x , %X - showing numbers in hexadecimal format;
+    %s – showing the line;
+    %b – showing numbers in binary format.
+
+Maximum number of shown variables with one command is 2. If there are more operands, the result of display will be unpredictable.
+
+The examples of Diagnostics command in use:
+Code
+
+Diagnostics("Tracker time: %d. Tracker status: %d", time, status) //What will be shown: Tracker time: 946687968. Tracker status: 14848
+
+new value = 14
+
+Diagnostics("Value %d (0x%X)", value, value); //What will be shown: Value 14 (0x0E)
+
+Example of a function showing array values:
+Code
+
+// Showing hexadecimal values in diagnostics from the buf buffer with size determined by variable size
+
+printData(buf{}, size)
+
+{
+
+    // showing 2 bytes per line
+
+    for(new i=0; i < size/2; i++)
+
+    {
+
+        Diagnostics("%X %X", buf{i*2}, buf{i*2+1})
+
+        Delay(10)
+
+    }
+
+    // showing last byte if the size is not even
+
+    if (size % 2)
+
+        Diagnostics("%X", buf{size-1})
+
+}
+
+DiagnosticsHex is a function for putting an array to troubleshooting in hexadecimal format.
+
+The function allows to show the array content. The structure is the following:
+Code
+
+DiagnosticsHex (const buf[], const size)
+
+    buf – the array containing the needed content
+    size – array`s size in bytes
+
+Delay
+
+This function stops executing the script for a certain time. It looks like the following:
+Code
+
+Delay(timeout)
+
+    timeout – delay value, ms. 
+
+DisablePulseCounting
+
+This function controls pulse counting on a certain input:
+Code
+
+DisablePulseCounting(inputNum, disabled)
+
+    inputNum – input number.
+    disabled – count control: 1 – count is off; 0 – count is on. 
+
+SetOutputValue
+
+This function is used for setting outputs as enabled or disabled:
+Code
+
+SetOutputValue(outputNum, value)
+
+    outputNum – output number.
+    value – output control: 1 – output closed; 0 – output opened and connected to the ground.
+
+SavePoint
+
+This function is used to save an extra point. Attention: function will block the script and may require up to 1 second to be executed:
+Code
+
+SavePoint()
+
+Rand
+
+The function generates a random integer in the specified range.
+Код
+
+Rand(const min, const max)
+
+    min is the minimum value of the range (inclusive), int32
+    max is the maximum value of the range (inclusive), int32
+
+Return value is a random integer between min and max.
+Attention: For firmware below 48.10 in the 7x line and below 3.10 in the 10 line, the function takes arguments in the value range 0..4294967295 
+
+Functions used with global variables
+
+Global variables are used to provide collaboration between scripts and tracker internal variables, since they are available from any part of the script. GetVar function is used шn order to read such variables, SetVar is used in order to write into them . Variables can be predefined from the tracker firmware or custom made using Global variables section in the Easy Logic tab.
+GetVar
+
+This function returns the value of a global variable:
+Code
+
+new time = GetVar(UNIX_TIME) //Reading predefined global variable containing unix time
+
+    UNIX_TIME - global variable name.
+
+SetVar
+
+This function writes a certain value into a chosen global variable:
+Code
+
+new value = 56
+
+SetVar(Global0, value) //Writing value into global variable Global0
+
+    Global0 – name of the global variable.
+    value – written value.
+
+You can find the list of predefined global variables in the Appendix A. 
+
+GetVarAddr
+
+Getting the address of a global variable
+The function returns the address of the global variable, which is used to automate calculations with a group of related variables:
+Code
+
+new varAddr[4] // defining an array for global variable addresses
+varAdddr[0] = GetVarAddr(Global_0) // wrote the address of the Global_0 global variable in the 0 element of the array
+varAdddr[1] = GetVarAddr(Global_1) // wrote the address of the Global_1 global variable in the 1st element of the array
+varAdddr[2] = GetVarAddr(Global_2) // wrote the address of the Global_2 global variable in the 2nd element of the array
+varAdddr[3] = GetVarAddr(Global_3) // wrote the address of the Global_3 global variable in the 3rd element of the array
+for (new i = 0; i < 4; i++)
+{
+   Diagnostics("actual value Global_%d=%d", i, GetVar(varAddr[i])) // the current value of the global variable is displayed to diagnostics
+   SetVar(varAddr[i], GetVar(varAddr[i]) + 5) // added 5 to the current value of the global variable
+   Diagnostics("new value Global_%d=%d", i, GetVar(varAddr[i])) // new value of the global variable is displayed to diagnostics
+}
+
+GetStringVar
+
+Easy Logic script function. Added in firmware 46.1 and 1.1.
+
+- reading the value of the string global variable
+
+The function copies the value stored in the global variable to the specified buffer and returns the real number of copied data:
+Код
+
+GetStringVar(name, buf, len);
+
+Nulling pulse counter
+
+The function nullifies pulse counter on the needed input.
+Код
+
+NullInput(inputNum)
+
+    inputNum – input number
+
+
+Functions for working with tags
+
+TagWriteValue and TagWriteValue64 are used in order to write a value into the tag, as well as TagWriteArray is used for array tag writing. Identification system of tags is different from the one described in the Galileosky protocol and is provided later in this document. When writing into the array tag, remember that the order of reading bytes in a 32-bit array element is different from the one used in the protocol: big-endian format is used in scripting language, little-endian format is used on the server. Built-in function swapBuf can be used for conversion needs.
+TagWriteValue
+
+This function is used to write a certain value into specific tag. Attention: identification of the tags is different from the one described in the Galileosky protocol and is presented in Appendix B:
+Код
+
+TagWriteValue(tagId, value)
+
+ 
+
+TagWriteValue(0x14,rpm) // Writing the value of variable rpm, which was created by the user, in tag CAN16BITR3
+
+    tagId – tag ID in the scripting language context.
+    value – written value.
+
+TagWriteValue64
+
+This function is used to write a certain value into specific tag that does not exceed 4 bytes. Attention: identification of the tags is different from the one described in the Galileosky protocol and is presented in Appendix B:
+Код
+
+TagWriteValue64(tagId, value)
+
+ 
+
+TagWriteValue64(0xF0,rpm) // Writing the value of variable key, which was created by the user, in iButton tag
+
+    tagId – tag ID in the scripting language context.
+    value – written value.
+
+TagWriteArray
+
+This function is used to write a certain value or values into tag array. Attention, identification of the tags is different from the one described in the Galileosky protocol is presented in Appendix B:
+Code
+
+TagWriteArray(tagId, buf_size, buf)
+
+    tagId - tag ID in the scripting language context.
+    buf_size – size of the written array in bytes.
+    buf – name of the written array.
+
+Note:
+
+The TagWriteArray function behaves differently with tags 0x61, 0x6A, and 0x6B.
+1. Tag 0x61 (PressurePro), size 69 bytes (or 72 bytes aligned to 4). In this tag, the last 4 bytes of the array must be set to 1 if sending to the server is required, or 0 if it is not.
+
+Example:
+const BUF_SIZE = 72 // size for tag 0x61 (aligned to 4 bytes)
+new oBuf{BUF_SIZE }
+oBuf[17] = 0x00000000; // prohibit sending the tag
+TagWriteArray(0x61, BUF_SIZE, oBuf)
+
+2. Tag 0x6A (UserArray), size not exceeding 180 bytes. If sending is not required, a zero data size can be set.
+
+Example:
+TagWriteArray(0x6A, 0, "")
+
+3. Tag 0x6B (refrigeration unit data), the maximum size of copied data must not exceed 117 bytes.
+Example:
+
+const BUF_SIZE = 120 // size for tag 0x6B (aligned to 4 bytes)
+new oBuf{BUF_SIZE }
+TagWriteArray(0x6B, 117, oBuf) // write no more than 117 bytes
+
+
+swapBuf
+
+This function is used to change the bytes order inside the array elements from big-endian to little-endian.
+Code
+
+swapBuf(buf, size)
+
+    buf – name of the modified array.
+    size – size of the modified array, should be divisible by 4
+
+Changes in firmware 46.01: Atomic tag writing.
+Commands added to EL:
+TagWriteBegin - after this command, all tag write commands (TagWriteArray, TagWriteValue, TagWriteValue64) through EL will be written to shadow tags (saved in separate RAM and will not be written to tags immediately).
+TagWriteEnd - command to stop writing to shadow tags and move all shadow tags to real tags with point write blocking at this point.
+All tags written between TagWriteBegin and TagWriteEnd are guaranteed to be in the same record.
+There are no parameters, the return value is always 0.
+In case the TagWriteBegin function was called and the TagWriteEnd function was not, the tags will never be moved to real ones.
+Example:
+
+
+Functions for working with RS232 and RS485 serial ports 
+
+To execute input/output operations one need to initialize a port with PortInit command. After that, the data is transferred with the help of PortWrite and PortRead functions. When the script is completed, initialization resets.
+
+Handler method is used for RS485 bus, i.e. the bus can interact with other processes except the script, e.g. the process of receiving photos from the camera, processing RFID-readers, etc. The tracker changes handlers cyclically, waiting for completion of each of them, and after entering the script it waits for the handler leaving it. So if only using the port is required, e.g. when the tracker is a slave device, run an infinite cycle inside the script so that it is never completed.
+
+Standard sequence of operation with a port is as follows:
+Code
+
+main ()
+
+{
+    new res // result initialization
+    res = PortInit(const index, const speed, const bufSize) //Port initialization
+    if (res)
+    {
+        // successful initialization, can write and read data
+        PortWrite(const index , const buf[] , const size )            //Write to buffer port buf size bytes
+
+        new bytesRead = 0                               //Number of bytes read from port
+
+        while(PortRead(const index , &char, 7000)) {          //Read from port with specified byte timeout
+
+            //Constructing a message from received bytes
+
+            buf{bytesRead} = &char
+
+            bytesRead++
+
+        }
+
+        //Processing the received message using buffer buf with a size equal to bytesRead
+    }
+    else
+    {
+    // error processing because buffer of specified size could not be allocated
+    }
+}
+
+ 
+PortInit
+
+The function is used to initialize the port. Returns 1 if a buffer of the specified size was allocated successfully in memory, 0 if not successfully, if there is insufficient memory. It has the form:
+Code
+
+PortInit(const index, const speed, const bufSize, const stopBits, const parity)
+
+    index – used port index: 0 - RS232-0; 1 - RS232-1; 2 - RS485.
+    speed – port baud rate, bit per sec: for example, 9600 bit/s.
+    bufSize – port buffer size, bytes.
+    stopBits – number of stop bits (optional): 0 - 1 stop bit (value by default); 1 - 2 stop bits.
+    parity – parity setting (optional): 0 – not used (value by default); 1 - ODD; 2 - EVEN.
+
+PortWrite
+
+This function is used to write the set buffer into the tracker port and goes as follows:
+Code
+
+PortWrite(const index , const buf[] , const size )
+
+    index – index of the port opened with PortInit.
+    buf[] – name of the written buffer.
+    size – size of the written buffer in bytes.
+
+PortRead
+
+This function is used to read bytes from the port. The function is blocking the rest functions; query timeout is set manually. It returns 1 if the byte is successfully read or 0 if during the timeout nothing was read.
+Code
+
+PortRead(const index , char , const timeout )
+
+    index - index of port opened with PortInit.
+    char – variable where the read byte will be written.
+    timeout – timeout value, ms.
+
+PortReadPackage
+
+The function returns the number of read symbols in the packet.
+Code
+
+PortReadPackage(const index, buf[], const bufSize, const firstByteTimeout, const nextByteTimeout)
+
+    index - port index: 2 - RS485 (only for RS485 yet)
+    buf – buffer indicator for the received packet
+    bufSize – the size of the sent buffer
+    firstByteTimeout – the waiting time for the first byte, ms
+    nextByteTimeout - the waiting time for the following byte, ms
+
+
+Functions for the microSD card file system
+FileSize
+
+This function returns size of the file in bytes. If requested file does not exist, -1 is returned.
+Code
+
+FileSize(const filename[])
+
+•     filename – full path and name of the file.
+FileRead
+
+This function reads the file and returns size of read data in bytes.
+Code
+
+FileRead(const filename[], buf[], const bufSize, const offset)
+
+ •    filename – full path and name of the file.
+
+ •    buf – array, to where the data will be read.
+
+ •    bufSize – size of the read data in bytes.
+
+ •    offset – offset from the file beginning, starting from where the data will be read.
+FileWrite
+
+This function writes data into file and returns the number of written bytes.
+Code
+
+FileWrite(const filename[], const buf[], const bufSize, const offset)
+
+•     filename – full path and name of the file.
+
+•     buf – array where the data will be read.
+
+•     bufSize - size of the read data in bytes.
+
+•     offset – offset from the file beginning, starting from where the data will be written. If -1 is set, data will be written in the end of the file.
+NextDir
+
+This function is used to get info about a folder contents.
+Code
+
+NextDir(const rootDir[], const lastDir[], res[], const resSize)
+
+•     rootDir – full path to the folder where search is done.
+
+•     lastDir – last folder found during the search.
+
+•     res – an array where the root and name of a folder will be written.
+
+•     resSize – size of the res array in bytes.
+
+NextFile
+
+Getting the list of files in a selected folder.
+Code
+
+NextFile(const rootDir[], const lastFile[], res[], const resSize)
+
+    rootDir – full path to the folder where search is done.
+    lastFile– last file found during the search.
+    res – an array where the root and name of a file will be written.
+    resSize – size of the res array in bytes.
+
+FileDelete
+
+This function is used to delete a specific file.
+Code
+
+FileDelete(const filename[])
+
+•     filename – full path and name of the file.
+
+Example:
+Code
+
+main()
+
+{
+
+    // Example of creating an array of filename
+
+    new file_name_1{} = "test_file_1";
+
+    new file_name_2{11} = "test_file_2";
+
+ 
+
+    const b<span class="dxhe-searchHI">b</span>ytes)
+
+    	{
+
+    	Diagnostics("Read success");
+
+    	}
+
+    else
+
+{
+
+    	Diagnostics("Read fail");
+
+    	}
+
+}
+
+
+
+Functions for CRC calculation
+
+The scripting language supports CRC calculation of the following standards:
+
+    CRC8 - CRC8 ROHC
+    CRC8_D5 - CRC8 D5 (initialization: 0xFF; polynomial: 0xD5)
+    CRC16 - CRC16 Modbus
+
+Code
+
+CRC8(const crcInit[], const buf[], const size)
+
+
+    crcInit – starting value of CRC8
+    buf[] – buffer for counting
+    size – buffer size
+
+ 
+Code
+
+ CRC8_D5(const buf[], const size)
+
+    buf[] – buffer for counting
+    size – buffer size
+
+ 
+Code
+
+ CRC16(const buf[], const size, const crcinit)
+
+    buf[] – buffer for counting
+    size – buffer size
+    crcInit – starting value of CRC8
+
+Example:
+Code
+
+// Size of the message and included buffer
+
+#define MSG_SIZE 10
+
+//! Buffer with the message that needs CRC calculation
+
+new msg{MSG_SIZE} = {0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x13, 0x4B, 0x13}
+
+ 
+
+main()
+
+{
+
+    new crc
+
+    //CRC 8
+
+    crc = CRC8(0xFF, msg, MSG_SIZE)        //CRC8_ROHC
+
+    Diagnostics("CRC8_ROHC = %02X", crc)   //CRC8_ROHC = 48
+
+    crc = CRC8_D5(msg, MSG_SIZE)           //CRC8_D5
+
+    Diagnostics("CRC8_D5 = %02X", crc)     //CRC8_D5 = 4B
+
+    // CRC 16
+
+    crc = CRC16(msg, MSG_SIZE)              //CRC16_Modbus
+
+    Diagnostics("CRC16_modbus = %02X", crc) //CRC16_modbus = 93FA
+
+}
+
+
+CAN-bus oriented functions
+Structure of the function: CANMSG[.id, CANIdType:.idType, .dataSize, .data{8}]
+Code
+
+main()
+
+{
+
+  new canMessage[CANMSG]
+
+  canMessage.id = 0xFFFFFFFF
+
+  canMessage.idType = 1   // 0 - 11 bit ID, 1 - 29 bit ID
+
+  canMessage.dataSize = 8
+
+  canMessage.data[0] = 0x11223344
+
+  canMessage.data[1] = 0x55667788
+
+}
+
+When dealing with the tracker that supports 2 CAN ports, port 0 is used as a default. If needed, the port number can be changed.
+CANInit
+
+This function is used to initialize CAN-bus.
+Code
+
+CANInit(speed, active, const port = 0)
+
+    speed – CAN-bus baud rate.
+    active – sending CAN data into bus (1 - allowed, 0 - prohibited)
+    port – number of a CAN port
+
+CANEnableReception
+
+This function is used to enable or disable CAN-bus messages reading.
+Code
+
+CANEnableReception(enable, const port = 0)
+
+    enable – 1 - enable, 0 – disable
+    port – number of a CAN port
+
+CANSetFilter
+
+This function is used to filter received CAN messages.
+Code
+
+CANSetFilter(id, mask, idType, const port = 0)
+
+    id – CAN message identifier.
+    mask – CAN message mask.
+    IdType — type of the CAN message ID; 0 — 11-bit, 1 — 29-bit.
+    port – number of a CAN port
+
+CANSend
+
+This function is used to send messages into the CAN bus.
+Code
+
+new canMessage[CANMSG]  
+
+CANSend(canMessage, const port = 0)
+
+    canMessage – message, sent to the CAN bus
+    port - number of a CAN port
+
+CANReceive
+
+This function is used to receive messages from the CAN bus.
+Code
+
+new canMessage[CANMSG]  
+
+CANReceive(canMessage, const port = 0)
+
+    canMessage – message, received from the CAN bus
+    port - number of a CAN port
+
+Examples of using the functions:
+
+    1. Receiving messages
+Code
+
+main()
+
+{
+
+Delay(4000)
+
+new can_message[CANMSG]
+
+new in = CANInit(250000, 0)
+
+CANSetFilter(0x1AF, 0, 0)
+
+CANEnableReception(1)
+
+while(1)
+
+{
+
+if(CANReceive(can_message))
+
+{ DiagnosticsHex(can_message.data, 8) }
+
+}
+
+}
+
+    2. Sending messages
+Code
+
+main()
+
+{
+
+Delay(5000)
+
+new canMessage[CANMSG]
+
+canMessage.id = 0x18DAEEF1
+
+canMessage.idType = 1
+
+canMessage.dataSize = 8
+
+CANInit(250000, 1)
+
+CANSetFilter(0, 0, 1)
+
+CANEnableReception(1)
+
+canMessage.data[0] = 0x02107E00
+
+canMessage.data[1] = 0x00000000
+
+new res = CANSend(canMessage)
+
+if (!res)
+
+{ Diagnostics("message not sent") }
+
+}
+
+
+Functions for working with TCP/IP
+
+SocketOpen - opening the socket and connecting to the server
+
+The function opens a socket and establishes a connection to the server.
+Code
+
+SocketOpen(const address[], const port, const timeout)
+
+    address – server address for connection
+    port – connection port
+    timeout – connection timeout
+
+SocketOpen function change for 10 and 7X devices, firmware 44.0
+Код
+
+SocketOpen(const address[], const port, const timeout, const protocol, const useSSL)
+
+    vcaddress – server address for connection 
+    port – connection port
+    timeout – connection timeout
+    protocol – connection protocol (0 - TCP, 1 - UDP)
+    useSSL – using TLS/SSL connection (available only for TCP, 0-don't use, 1- use)
+
+SocketSend - sending data to the previously opened socket
+
+The function transmits data to the server.
+Code
+
+SocketSend(const src[], const bytesToSend, bytesSent, const timeout)
+
+    scr – an array that is being sent
+    bytesSent – the number of sent bytes is received, true is received if all data is transmitted
+    bytesToSend – the number of bytes to be sent
+    timeout – sending timeout
+
+SocketRecv - receiving data from the previously opened socket
+
+The function receives data from the server. The function will be terminated if the buffer is full or the timeout is expired.
+Code
+
+SocketRecv(const dest[], const bufSize, bytesRcvd, const timeout)
+
+    dest – an array for receiving data
+    bufSize – the size of the data receiving buffer
+    bytesRcvd – the number of received bytes
+    timeout – reception timeout
+
+SocketClose - closing the socket
+
+The function closes the socket. The true value is received if the socket is closed successfully.
+Code
+
+SocketClose()
+
+
+Functions for working with memory
+
+Starting with firmware 41 it is possible for 7x and 10 devices to store the setting data or intermediate algorithm data in memory to protect against discarding when the tracker is reset.
+
+128 bytes (32 cells of 4 bytes) are allocated for data storage in memory. There is no limit on the frequency of recording.
+
+
+ROMWrite - writing data to memory by the given key. If there is no record, it will be created.
+Code
+
+ROMWrite(const key, const buf[], const size)
+
+    key - unique record key (1 to 32)
+
+    buf[] - buffer for data writing
+
+    size - size of data to be written  (1 to 16)
+
+The function returns 1 if successful, and 0 if unsuccessful.
+
+
+ROMRead - reading data from memory by the specified key.
+Code
+
+ROMRead(const key, buf[], const bufSize)
+
+    key - unique record key  (1 to 32)
+
+    buf[] – buffer where the data will be read
+
+    bufSize - buffer size  (1 to 16)
+
+If successful, the function returns the size of the subtracted data; if unsuccessful, it returns 0.
+
+
+ROMDelete - deleting a memory entry by the specified key.
+Code
+
+ROMDelete(const key)
+
+    key - unique record key  (1 to 32) 
+
+The function returns 1 if successful, and 0 if unsuccessful.
+
+
+ROMErase - clearing the data storage
+Code
+
+ROMErase()
+
+The function returns 1 if successful, and 0 if unsuccessful
+
+Bluetooth functions
+
+BTInit - Bluetooth initialization
+Код
+
+BTInit()
+
+BTReceive - receiving Bluetooth message
+Код
+
+new btMessage[BTMSG]
+BTReceive(const btMessage[], const timeout)
+
+    btMessage - received message
+    timeout - the time waiting for the received data
+
+Code
+
+main()
+{
+    const timeout = 2000
+    const LEN_MAC = 6
+    new message[BTMSG]  // message structure decralation
+
+    BTInit()  // BLUETOOTH initialization
+    
+    while(1)
+    {
+        if ( BTReceive(message, timeout) )
+        {
+            Diagnostics("
+MAC: %X:%X:%X:%X:%X:%X", message.mac{0}, message.mac{1}, message.mac{2}, message.mac{3}, message.mac{4}, message.mac{5})
+            Diagnostics( "RSSI: %d", (message.rssi | 0xFFFFFF00) )
+            Diagnostics( "Data: size %d", message.dataSize )
+            DiagnosticsHex( message.data, message.dataSize )
+        }
+        Delay(1000)
+    }
+}
+
+Bluetooth functions were added in Configurator 5.2.02 when using firmware 45
+A new structure is the following:
+
+BTPARAMS{ 
+    mac; // 6-byte array that must contain the mac address of the device to which the command is sent
+    uuid16; // uuid address type false - 2 bytes, true - 16 bytes, must contain uuid type
+    uuid; // 16-byte array that must contain the uuid of the feature with which the operation is performed
+}
+
+    BTInit(const amountDev, const devMacs[]{6}) - BT initialization
+    Parameters:  (both parameters can be omitted, then packets will be received from all devices)
+    const amountDev - the number of devices from which advertising packages will be received
+    const devMacs[]{6} - array with the mac addresses of the devices from which we want to receive ad packets
+    BTReceive(BTMSG, timeout) - receiving the advertising message
+    BTMSG - link to the structure for the received message
+    const  timeout - maximum timeout for receiving an advertising message
+    BTConnectTo(const addr{6}, [const timeout]) - connecting to a Bluetooth device
+    Parameters: 
+    const addr{6}   - an array with the device's mac address
+    const timeout - [optional] - Total connection time, the default is 2 minutes 
+    BTDisconnectFrom(const addr{6}) - disconnecting from the device
+    Parameters:
+    const addr{6}   - an array with the device's mac address 
+    BTReadChar(BTParam, dataPrtToRead[],const dataMaxSize) - reading the specification of the connected device into the buffer
+    Parameters:
+    BTParam - structure with filled parameters, mac address and uuid
+    dataPrtToRead[] - a link to the array where the read data will be written
+    const dataMaxSize - the size of the buffer transferred for writing data 
+    BTWriteChar(BTParam, dataPrtToWrite[], const dataLen , [const withResponse]) - writing the buffer to the specification of the connected device
+    Parameters:
+    BTParam - structure with filled parameters, mac address and uuid
+    const  dataPrtToWrite[] - array of data to be written to the specification
+    const  dataLen  - number of bytes to write
+    const withResponse - [optional] - Writing request type, false - writing without confirmation, true - writing with confirmation 
+    BTNotifySize(const timeout) - waiting for and receiving the size of the next notification
+    const  timeout - maximum timeout to receive a notification
+    BTNotifyRetrieve(BTParam, pData[], const dataMaxSize,  const timeout) - receiving notifications from a connected device
+    For each device (mac) - specification(uuid) pair, there is its own queue. 
+    Parameters:
+    BTParam - structure with filled parameters, mac address and uuid
+    pData[] - array for received data in the notification
+    const dataMaxSize - the size of the buffer assigned for writing data
+    const  timeout - maximum timeout to receive a notification
+    BTSubscribe(BTParam) - subscribing to a notification from a characteristic
+    Parameters:
+    BTParam - structure with filled parameters, mac address and uuid
+    BTUnsubscribe(BTParam) - unsubscribing to a notification from a characteristic
+    Parameters:
+    BTParam - structure with filled parameters, mac address and uuid
+
+    BTGetCharsAmount(const addr{6}, &amount) - receiving the number of features in the connected device
+    Parameters:
+    const addr{6} - an array with the device's mac address
+    amount - reference to the variable where the number of characteristics will be recorded
+
+    BTGetChar(BTParam, const num) - receiving the uuid of the characteristic
+    Параметры:
+    BTParam - structure with filled parameters and mac address. Response will also be written to this structure (to uuid , uuid16 fields) 
+    num - characteristic number to receive
+
+    Scanning works automatically - no need to turn it on and off. 
+
+Response codes for all functions 
+ 1 - success, number of received bytes in 1...x data reception functions 
+ 0 - command execution time is exceeded, timeout
+-1 - incorrect amount or incorrect arguments
+-2 - the state of the device to which the command is addressed does not allow it to be executed (disconnected, not signed or already connected)
+-3 - general error, troubleshooting required
+-4 - fault received from the external device
+
+
+Semaphore functions (Galileosky 7X firmware 45.0 and up, Galileosky 7.0 firmware 27.8 and up, Galileosky BB firmware 27.9 and up, Galileosky 10 firmware 1.0 and up) 
+Information 	Each script is provided with up to 5 semaphores, which can be used to synchronize the script's "chains." A semaphore is used to grant exclusive access to a resource (for example, when writing to an external memory file, a semaphore should be set for the required duration of the operation, and then released to allow access to the file in another algorithm chain).
+
+SemaphoreTake - acquire the semaphore
+Code
+
+SemaphoreTake(const index, const timeout)
+
+    index - semaphore index, 0 to 4
+    timeout - timeout, 0 to 60000 ms 
+
+In case of success the function returns 1, in case of failure it returns 0.
+
+
+SemaphoreGive - release the semaphore
+Code
+
+SemaphoreGive(const index)
+
+    index - semaphore index, 0 to 4
+
+In case of success the function returns 1, in case of failure it returns 0.
+
+
+Other functions
+getIntFromBuf
+
+The function returns 32-bit number constructed from elements, starting from the following:
+Code
+
+getIntFromBuf(buf, index)
+
+    buf – array from where the number is extracted.
+    index – starting element of the extraction.
+
+min
+
+Function compares two numbers and returns the smallest:
+Code
+
+min(value1, value2)
+
+    value1 – first number.
+    value2 – second number.
+
+NewPhoto
+
+Function notifies the firmware that a new photo has been made.
+Code
+
+NewPhoto(const filename[])
+
+    filename – full file`s name
+
+GetIMEI
+The function returns the IMEI.
+Code
+
+GetIMEI(res[], const resSize)
+
+     res – array, where IMEI will be saved to
+
+    resSize – array size
+
+SetAutoinformerRoute
+The function switches the route in the Autoinformer
+Code
+
+SetAutoinformerRoute(Dir[])
+
+    Dir – way to the route`s directory
+    This function determines the active route used by the autoinformer. No settings are saved in the system, no files are changed. This functionality is designed to override the settings that are saved in the device configuration. These temporary settings are active until the device is rebooted or the AUTOINFORMER command is received 
+
+GetUnsentPackets
+
+Get the number of the last recorded packet
+Code
+
+GetUnsentPackets()
+
+ExecCommand – perform the Cmd[] command 
+Code
+
+ExecCommand(Cmd[])
+
+    Cmd – text of the performing command
+
+GetBinaryDataFromCommand
+The function returns binary data from the received command
+Code
+
+GetBinaryDataFromCommand(buf[], const bufSize)
+
+    buf – receiver-array
+    bufSize - receiver array`s size
+
+SendAnswer
+
+This function sends a text reply to a received command and connects extra data array to it (see more in the Galileosky protocol description).
+
+Arrays are needed in order to make correct answer. Both arrays (reply text and extra data) should be transformed from big-endian into little-endian, as well as array tag, for example, using swapBuf function.
+
+Command format:
+Code
+
+SendAnswer(gConnId, gCmdNum, textBuf, textSize, dataBuf, dataSize)
+
+    gConnId – connection ID. Use a global variable where the “CONNECTION_ID”  will be saved when a command is received.
+    gCmdNum – command number. Use global variable to save the “COMMAND_NUMBER " variable when command is received.
+    textBuf – array consisting of a text reply to the server.
+    textSize – text reply array size in bytes.
+    dataBuf – array with additional data.
+    dataSize – size of the array with additional data in bytes. If the data is not required to be sent, size is set as 0.
+
+Example of sending the reply TAHO 01:
+Code
+
+iBuf[0] = 0x4F484154 //ASCII: "OHAT"
+
+iBuf[1] = 0x00313020 //ASCII: "10 "
+
+swapBuf(oBuf, oBufSize)
+
+SendAnswer(GetVar(gConnId), GetVar(gCmdNum), iBuf, 7, oBuf, oBufSize)
+
+
+New functions in Easy Logic for 7X and 10 devices
+
+SetLed - adding a mode for switching on the LED (firmware 44.0)
+Код
+
+SetLed(const red, const green, const blue, const blinkCount, const onTime, const offTime, const repeat)
+
+    red - value for red indication (from 0 to 255)
+    green - value for green indication (from 0 to 255)
+    blue - value for blue indication (from 0 to 255)
+    blinkCount - flash rate (from 0 to 4294967295)
+    onTime - power on time, ms  (from 0 to 4294967295)
+    offTime - power off time, ms  (from 0 to 4294967295)
+    repeat - repeat (1 - yes, 0 - no)
+
+The principle of operation is as follows: When the values of red, green and blue are specified, a unique RGB identifier of the indication mode is formed, which is placed in a special queue with the indication parameters.
+
+Then the LED light modes are listed and set from the queue one by one.
+
+In this way several "virtual" LEDs of different colors can be set. The function allows you to set up to 3 LEDs simultaneously without repetition and up to 10 with regular repetition. 
+
+After the LEDs without repetition have produced their light, new LEDs can be added again without repetition.
+
+To remove an LED from the queue, please specify the same red, green and blue parameters as when they were specified initially and set blinkCount  == 0 or onTime == 0.
+
+RegularLedEnable – Switch on/off regular light indicator (firmware 44.0)
+Код
+
+RegularLedEnable(const enable)
+
+    enable - 1 – switch on, 0 – switch off
+
+If the regular indicator is on, it takes up space in the queue.
+
+ChargerEnable - Enable/disable battery charging (firmwares 38.20 and 46.0)
+Код
+
+ChargerEnable(const enable)
+
+    enable - 1 - switch on, 0 - switch off
+
+Charging is always on after the tracker is reset.
+
+GetUserArray - reading user array data (firmware 46.0)
+
+Function can be used for copying data from the user array. Sending buffer, size and offset is required.
+Код
+
+GetUserArray  (buf , buf_size,pos)
+
+buf - buffer where the data will be copied
+
+buf_size - size of the sent buffer
+
+pos - offset in the user array
+
+Returned value is the actual size of copied data.
+
+
+Base64Encode(binData{}, binDataSize, stringBuff{}, stringBuffSize) - Encode binary data in Base64 (firmware 46.01)
+
+    binData - a buffer with binary data
+    binDataSize - the size of binary data
+    stringBuff - a buffer for the encoded string
+    stringBuffSize - the size of the encoded data buffer
+
+Returned value is the actual size of encoded data.
+
+Base64Decode(stringBuff{}, stringBuffSize, binData{}, binDataSize) - Decode Base64 to binary data (firmware 46.01)
+
+    stringBuff - a buffer with base64 data
+    stringBuffSize - the size of encoded data 
+    binData - a buffer for binary data
+    binDataSize - the buffer size for binary data
+
+The returned value is the actual size of decoded data. 
+
+
+Changes in Easy Logic for BaseBlock Iridium
+Functions for working with the Iridium modem (available in 27.4 firmware version)
+
+IridiumEnable – enabling/disabling Iridium modem (analog of the Enable Iridium modem block).
+Код
+
+IridiumEnable(const enable)
+
+    enable: 1 – enable, 0 – disable
+
+The function returns 1 if successful and 0 if unsuccessful.
+
+IridiumELMode - enabling/disabling Iridium mode with EasyLogic.
+Код
+
+IridiumELMode(const enable)
+
+    enable: 1 – enable, 0 – disable
+
+The function returns 1 if successful and 0 if unsuccessful.
+
+After this function is called, the transmit queue is reset. It also resets the receive queue of the chain that called this function.
+
+IridiumReceive – reading a received Iridium message.
+Код
+
+IridiumReceive(buf[], const bufSize, const timeout)
+
+    buf - buffer for reading data
+    bufSize - buffer size
+    timeout - timeout
+
+If successful, the function returns the size of the received message, in case of failure or absence of messages 0 is returned.
+
+The maximum size of a received message is 270 bytes. The input queue is 3 messages, each chain has its own message queue. When a new message arrives, it will go to all chains that call this function.
+
+IridiumTransmit - putting a message in the queue to be sent via Iridium.
+Код
+
+IridiumTransmit(const buf[], const size)
+
+    buf - buffer for transmitting data
+    size - the size of the data to send
+
+The function returns 1 if successful and 0 if unsuccessful.
+
+The maximum message size to send is 340 bytes. The maximum number of messages in the transmission queue is 5. The transmission queue is the same for all algorithms!
+
+IridiumGetCntMsgToTransmit - finding out the number of messages in the transmission queue. (The function takes into account only those messages that were sent from EasyLogic)
+Код
+
+IridiumGetCntMsgToTransmit()
+
+The function returns the number of messages in the transmission queue.
+
+
+Functions for working with the Iridium modem (available in 27.5 firmware version)
+
+IridiumGetMtmsn – Getting the number of messages transmitted Iridium.
+Код
+
+IridiumGetMtmsn()
+
+The function returns the number of transmitted messages.
+
+IridiumGetMomsn - Getting the number of messages received via Iridium.
+Код
+
+IridiumGetMtmsn()
+
+The function returns the number of received messages.
+
+Initially, the counter value is 0. If you successfully receive an incoming message, the counter will change its value to the current value. When you restart the device, the counter will return to 0.
+Iridium module operation states (0 to 11)
+Код
+
+enum State
+{  		
+	IRIDIUM_DISABLED = 0,
+	IRIDIUM_POWER_ON,
+	IRIDIUM_WAIT_FOR_NET,
+	IRIDIUM_SEND_DATA,
+	IRIDIUM_POWER_OFF,
+	IRIDIUM_RESET,
+	IRIDIUM_INIT,
+	IRIDIUM_GET_IMEI,
+	IRIDIUM_WAIT_FOR_REG,
+	IRIDIUM_SEND_CMD_DATA,
+	IRIDIUM_SEND_EL_DATA,
+	IRIDIUM_CHECK_INBOX_MSG,
+ };
+
+"Incoming IridiumRingAlert" event
+
+
+IridiumRingALert event is triggered when the Iridium module receives a free Ring Alert, which states that there are messages on the satellite intended for the device. After receiving Ring Alert and sending an acknowledgement, there will be a session with the satellite in which the incoming message is read.
+Information 	
+
+IridiumReceive does not initiate a session with the satellite to receive a message. Receiving a message will happen automatically after receiving a Ring Alert signal or during an outgoing message transmission.
+Incoming message types
+
+If the first character in an incoming message is '?' (3Fh), then the message is treated as a command to the device and does not go to EasyLogic.
+
+Example:
+
+Request: ?STATUS, 
+
+Response: Dev50 Soft=27.4 Pack=12369 TmDt=13:01:31 07.12.22 Nav=0 Lat=55.763590 Lon=55.763590 Alt=179 Spd=0.0 HDOP=0.8 SatCnt=15 A=0.0 Commit=3086DA15).
+
+If an incoming message starts with a character other than '?', then these messages are forwarded to EasyLogic.
+
+
+New features in Easy Logic for 7X, firmware 44.3, and for 10
+
+Starting with firmware version 44.3 and Configurator version 5.1.05, support for functions from standard pawn scripting language libraries has been added.
+
+    Core library
+    Float library
+    Fixed library
+    String library
+
+
+How to find errors and make corrections to the script?
+
+What do you need to do if you make a mistake in the script? How to detect and fix it? Watch the script diagnostic in this tutorial.
+
+Function for reading operational data by protocol tags 
+
+(available for Galileosky 7X devices with firmware 49.0, Galileosky 10 with firmware 4.0)
+TagProtoRead
+
+- the function is designed to read operational data by tags of the Galileosky protocol
+Код
+
+new size = TagProtoRead(tagId, value{}, valueSize)
+
+
+TagProtoRead(0x03, value{}, 15) // Reading from the standard tag with identifier 0x03 – device IMEI
+
+ 
+TagProtoRead(0x100FD, value{}, 8) // Reading from the extended tag with identifier 0x00FD – iButton64 tag
+ 
+
+TagProtoRead(10020, value{}, 2) // Reading from SPN tag with decimal number 10020 or 0x2724 – Engine Coolant Pressure 1 (Extended Range), kPa
+
+Function arguments:
+
+tagId – the tag number in the GalileoSky protocol, can take a value in either decimal or hexadecimal format.
+
+Types of tags:
+
+    standard, whose identifiers are in the range from 0x01 to 0xFE;
+
+    extended, whose identifiers are in the range from 0x10001 to 0x1FFFF (the leading one before the tag number indicates that the tag is extended);
+
+    SPN tags, whose identifiers are in the range from 0x2724 to 0x8001 (in this case, the extended tag flag is not indicated).
+
+value{} – an array of bytes to record the received value
+
+valueSize – the size of the value array (determined by the byte length in the protocol tag description table)
+
+For SPN tags, the TagProtoRead function returns data in the following format
+
+The number of bytes in the Sensor Value field is determined according to the table
+
+To convert the data in the received array to integer, double, float format, you can use the getIntFromBuf() function and functions for converting data in the array to double and float format.
+The function returns the number of bytes read (if the tagId is incorrect, the function will return 0).
+In order to obtain data from SPN tags, it is necessary to configure the transmission of the required tags data. How to do this can be found in the section Working with J1939DA and ISO 11783 (ISOBUS) protocols.
+
+
+Data encryption/decryption functions with the XTEA-3 algorithm 
+
+(available for Galileosky 7X devices from firmware 49.0, Galileosky 10 from firmware 4.0) 
+XTEACrypt 
+
+- encrypt the buffer buf with the XTEA-3 algorithm using the key. The function encrypts the data in the buffer using the XTEA-3 algorithm [XTEA-3 Algorithm]. The encrypted data will be placed in the same buffer.
+Код
+
+XTEACrypt (buf{16}, const key{32})
+
+XTEADecrypt 
+
+- decrypt the buf buffer using the XTEA-3 algorithm with the key key. The function decrypts the data in the buffer using the XTEA-3 algorithm [XTEA-3 Algorithm]. The decrypted data will be placed in the same buffer.
+Код
+
+XTEADecrypt (buf{16}, const key{32})
+
+buf – a buffer of 16 bytes
+key – a key of 32 bytes
+
+Example of use
+Код
+
+#include "..\..\_libs\string\string.h" 
+#include "..\..\_libs\string\string.cpp" 
+#include "..\..\_libs\array\array.h" 
+#include "..\..\_libs\array\array.cpp" 
+const BUF_SIZE = 64; // Buffer size in bytes 
+const XTEA_BLOCK_LENGTH = 16; // Length of encrypted block in bytes 
+const XTEA_KEY_LENGTH = 32; // Length of key in bytes 
+main() 
+{ 
+    new masterKey{ XTEA_KEY_LENGTH }; // the encryption key in big endian 
+    masterKey[0] = 0x00010203; 
+    masterKey[1] = 0x04050607; 
+    masterKey[2] = 0x08090A0B; 
+    masterKey[3] = 0x0C0D0E0F; 
+    masterKey[4] = 0x10111213; 
+    masterKey[5] = 0x14151617; 
+    masterKey[6] = 0x18191A1B; 
+    masterKey[7] = 0x1C1D1E1F;
+
+    new buf{ BUF_SIZE }; 
+    for (new i = 0; i < BUF_SIZE; i++) 
+        buf{ i } = i; 
+    Diagnostics("
+Plain data"); 
+    DiagnosticsHex(buf, BUF_SIZE); 
+    new cryptBuf{ XTEA_BLOCK_LENGTH }; // intermediate buffer for encryption // Encrypt the buffer in 16-byte chunks 
+    for (new i = 0; i < BUF_SIZE; i += XTEA_BLOCK_LENGTH) 
+    { 
+        insertArrayStr(cryptBuf, 0, XTEA_BLOCK_LENGTH, buf, BUF_SIZE, i); // copy plain data from buf to cryptBuf 
+        XTEACrypt(cryptBuf, masterKey); // Encrypt each 16-byte block 
+        insertArrayStr(buf, i, BUF_SIZE, cryptBuf, XTEA_BLOCK_LENGTH); // copy encrypted data from cryptBuf back to buf 
+    } 
+    Diagnostics("
+Encrypted data"); DiagnosticsHex(buf, BUF_SIZE); 
+    new decryptBuf{ XTEA_BLOCK_LENGTH }; // intermediate buffer for decryption 
+    // Decrypt the buffer in 16-byte chunks 
+    for (new i = 0; i < BUF_SIZE; i += XTEA_BLOCK_LENGTH) 
+    { 
+        insertArrayStr(decryptBuf, 0, XTEA_BLOCK_LENGTH, buf, BUF_SIZE, i); // copy crypted data from buf to decryptBuf 
+        XTEADecrypt(decryptBuf, masterKey); // decrypt each 16-byte block 
+        insertArrayStr(buf, i, BUF_SIZE, decryptBuf, XTEA_BLOCK_LENGTH); // copy plain data from decryptBuf back to buf 
+    } 
+    Diagnostics("
+Decrypted data"); 
+    DiagnosticsHex(buf, BUF_SIZE); return 0; 
+}
+
+Execution result
+
+Plain data 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F
+
+Encrypted data BE02FE886C3D0F9AF6CB4A7CF774FEFA628D7287DE2C24E911A4E292CCC9FB42F69CC815311A5D0770E7BE38D01517AF2BF6F339A3E8A34D3D62C48BD493D0F0
+
+Decrypted data 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F
+Appendix A. List of predefined global variables
+Group	Script name	Algorithm name	Description
+Algorithms	COMMAND_NUMBER	COMMAND_NUMBER	Number of the command using GPRS-connection (tag 0xE0)
+Algorithms	CONNECTION_ID	CONNECTION_ID	Identifier of the socket of the GPRS-connection
+Algorithms	CONNECTION_TYPE	CONNECTION_TYPE	Connection identifier of the received command: 0 - unknown, 1 - USB, 2 - SMS, 3 - GPRS/WiFi
+Algorithms	PHONE_NUMBER	PHONE_NUMBER	Phone number, from which a call or an SMS is received
+Algorithms	SMS_MESSAGE	SMS_MESSAGE	Text of an SMS
+Algorithms	COMMAND_TEXT	COMMAND	Text of the command received via GPRS or USB
+Analog inputs	IN_0	IN_0	Counter value at input 0
+Analog inputs	IN_0_OFF	IN_0_OFF	State of count pulses on input 0: 1 - prohibited, 0 – allowed
+Analog inputs	IN_1	IN_1	Counter value at input 1
+Analog inputs	IN_1_OFF	IN_1_OFF	State of count pulses on input 1: 1 - prohibited, 0 – allowed
+Analog inputs	IN_2	IN_2	Counter value at input 2
+Analog inputs	IN_2_OFF	IN_2_OFF	State of count pulses on input 2: 1 - prohibited, 0 – allowed
+Analog inputs	IN_3	IN_3	Counter value at input 3
+Analog inputs	IN_3_OFF	IN_3_OFF	State of count pulses on input 3: 1 - prohibited, 0 – allowed
+Analog inputs	IN_4	IN_4	Counter value at input 4
+Analog inputs	IN_4_OFF	IN_4_OFF	State of count pulses on input 4: 1 - prohibited, 0 – allowed
+Analog inputs	IN_5	IN_5	Counter value at input 5
+Analog inputs	IN_5_OFF	IN_5_OFF	State of count pulses on input 5: 1 - prohibited, 0 – allowed
+Analog inputs	IN_6	IN_6	Counter value at input 6
+Analog inputs	IN_6_OFF	IN_6_OFF	State of count pulses on input 6: 1 - prohibited, 0 – allowed
+Analog inputs	IN_7	IN_7	Counter value at input 7
+Analog inputs	IN_7_OFF	IN_7_OFF	State of count pulses on input 7: 1 - prohibited, 0 – allowed
+Analog inputs	IN_8	IN_8	Counter value at input 8
+Analog inputs	IN_8_OFF	IN_8_OFF	State of count pulses on input 8: 1 - prohibited, 0 – allowed
+Analog inputs	IN_9	IN_9	Counter value at input 9
+Analog inputs	IN_9_OFF	IN_9_OFF	State of count pulses on input 9: 1 - prohibited, 0 – allowed
+Analog inputs	STATUS_OF_IN0	STATUS_OF_IN0	Input 0 status: value 0/1
+Analog inputs	STATUS_OF_IN1	STATUS_OF_IN1	Input 1 status: value 0/1
+Analog inputs	STATUS_OF_IN2	STATUS_OF_IN2	Input 2 status: value 0/1
+Analog inputs	STATUS_OF_IN3	STATUS_OF_IN3	Input 3 status: value 0/1
+Analog inputs	STATUS_OF_IN4	STATUS_OF_IN4	Input 4 status: value 0/1
+Analog inputs	STATUS_OF_IN5	STATUS_OF_IN5	Input 5 status: value 0/1
+Analog inputs	STATUS_OF_IN6	STATUS_OF_IN6	Input 6 status: value 0/1
+Analog inputs	STATUS_OF_IN7	STATUS_OF_IN7	Input 7 status: value 0/1
+Analog inputs	STATUS_OF_IN8	STATUS_OF_IN8	Input 8 status: value 0/1
+Analog inputs	STATUS_OF_IN9	STATUS_OF_IN9	Input 9 status: value 0/1
+CAN	CAN_B1	CAN_B1	CAN-LOG. Custom prefix
+CAN	CAN16BITR0	CAN16BITR0	CAN16BITR0
+CAN	CAN16BITR1	CAN16BITR1	CAN16BITR1
+CAN	CAN16BITR10	CAN16BITR10	CAN16BITR10
+CAN	CAN16BITR11	CAN16BITR11	CAN16BITR11
+CAN	CAN16BITR12	CAN16BITR12	CAN16BITR12
+CAN	CAN16BITR13	CAN16BITR13	CAN16BITR13
+CAN	CAN16BITR14	CAN16BITR14	CAN16BITR14
+CAN	CAN16BITR2	CAN16BITR2	CAN16BITR2
+CAN	CAN16BITR3	CAN16BITR3	CAN16BITR3
+CAN	CAN16BITR4	CAN16BITR4	CAN16BITR4
+CAN	CAN16BITR5	CAN16BITR5	CAN16BITR5
+CAN	CAN16BITR6	CAN16BITR6	CAN16BITR6
+CAN	CAN16BITR7	CAN16BITR7	CAN16BITR7
+CAN	CAN16BITR8	CAN16BITR8	CAN16BITR8
+CAN	CAN16BITR9	CAN16BITR9	CAN16BITR9
+CAN	CAN32BITR0	CAN32BITR0	CAN32BITR0
+CAN	CAN32BITR1	CAN32BITR1	CAN32BITR1
+CAN	CAN32BITR10	CAN32BITR10	CAN32BITR10
+CAN	CAN32BITR11	CAN32BITR11	CAN32BITR11
+CAN	CAN32BITR12	CAN32BITR12	CAN32BITR12
+CAN	CAN32BITR13	CAN32BITR13	CAN32BITR13
+CAN	CAN32BITR14	CAN32BITR14	CAN32BITR14
+CAN	CAN32BITR2	CAN32BITR2	CAN32BITR2
+CAN	CAN32BITR3	CAN32BITR3	CAN32BITR3
+CAN	CAN32BITR4	CAN32BITR4	CAN32BITR4
+CAN	CAN32BITR5	CAN32BITR5	CAN32BITR5
+CAN	CAN32BITR6	CAN32BITR6	CAN32BITR6
+CAN	CAN32BITR7	CAN32BITR7	CAN32BITR7
+CAN	CAN32BITR8	CAN32BITR8	CAN32BITR8
+CAN	CAN32BITR9	CAN32BITR9	CAN32BITR9
+CAN	CAN8BITR0	CAN8BITR0	CAN8BITR0
+CAN	CAN8BITR1	CAN8BITR1	CAN8BITR1
+CAN	CAN8BITR10	CAN8BITR10	CAN8BITR10
+CAN	CAN8BITR11	CAN8BITR11	CAN8BITR11
+CAN	CAN8BITR12	CAN8BITR12	CAN8BITR12
+CAN	CAN8BITR13	CAN8BITR13	CAN8BITR13
+CAN	CAN8BITR14	CAN8BITR14	CAN8BITR14
+CAN	CAN8BITR15	CAN8BITR15	CAN8BITR15
+CAN	CAN8BITR16	CAN8BITR16	CAN8BITR16
+CAN	CAN8BITR17	CAN8BITR17	CAN8BITR17
+CAN	CAN8BITR18	CAN8BITR18	CAN8BITR18
+CAN	CAN8BITR19	CAN8BITR19	CAN8BITR19
+CAN	CAN8BITR2	CAN8BITR2	CAN8BITR2
+CAN	CAN8BITR20	CAN8BITR20	CAN8BITR20
+CAN	CAN8BITR21	CAN8BITR21	CAN8BITR21
+CAN	CAN8BITR22	CAN8BITR22	CAN8BITR22
+CAN	CAN8BITR23	CAN8BITR23	CAN8BITR23
+CAN	CAN8BITR24	CAN8BITR24	CAN8BITR24
+CAN	CAN8BITR25	CAN8BITR25	CAN8BITR25
+CAN	CAN8BITR26	CAN8BITR26	CAN8BITR26
+CAN	CAN8BITR27	CAN8BITR27	CAN8BITR27
+CAN	CAN8BITR28	CAN8BITR28	CAN8BITR28
+CAN	CAN8BITR29	CAN8BITR29	CAN8BITR29
+CAN	CAN8BITR3	CAN8BITR3	CAN8BITR3
+CAN	CAN8BITR30	CAN8BITR30	CAN8BITR30
+CAN	CAN8BITR4	CAN8BITR4	CAN8BITR4
+CAN	CAN8BITR5	CAN8BITR5	CAN8BITR5
+CAN	CAN8BITR6	CAN8BITR6	CAN8BITR6
+CAN	CAN8BITR7	CAN8BITR7	CAN8BITR7
+CAN	CAN8BITR8	CAN8BITR8	CAN8BITR8
+CAN	CAN8BITR9	CAN8BITR9	CAN8BITR9
+CAN	ENGINE_COOLANT_TEMPERATURE	ENGINE_COOLANT_TEMPERATURE	Engine coolant temperature, °С
+CAN	ENGINE_SPEED	ENGINE_SPEED	Engine speed, rpm
+CAN	FUEL_CONSUMPTION	FUEL_CONSUMPTION	Fuel consumption, l
+CAN	FUEL_LEVEL	FUEL_LEVEL	Fuel level, %
+CAN	CAN_MILEAGE	CAN_MILEAGE	Mileage, km
+Digital inputs	IBUTTON_0	IBUTTON_0	IButton0 value
+Digital inputs	IBUTTON_1	IBUTTON_1	IButton1 value
+Digital inputs	IBUTTONS_STATE	IBUTTONS_STATE	State of the connected 8 trusted iButton written in Configurator settings
+Digital inputs	RS232_0	RS232_0	FLS_0 (RS232): Sensor data: Fuel level
+Digital inputs	RS232_0_TEMPERATURE	RS232_0_TEMPERATURE	FLS_0 (RS232): Sensor data: Temperature
+Digital inputs	RS232_1	RS232_1	FLS_1 (RS232): Sensor data: Fuel level
+Digital inputs	RS232_1_TEMPERATURE	RS232_1_TEMPERATURE	FLS_1 (RS232): Sensor data: Temperature
+Digital inputs	RS485_FLS_0	RS485_FLS_0	FLS_0 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_0_TEMPERATURE	RS485_FLS_0_TEMPERATURE	FLS_0 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_1	RS485_FLS_1	FLS_1 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_1_TEMPERATURE	RS485_FLS_1_TEMPERATURE	FLS_1 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_10	RS485_FLS_10	FLS_10 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_10_TEMPERATURE	RS485_FLS_10_TEMPERATURE	FLS_10 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_11	RS485_FLS_11	FLS_11 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_11_TEMPERATURE	RS485_FLS_11_TEMPERATURE	FLS_11 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_12	RS485_FLS_12	FLS_12 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_12_TEMPERATURE	RS485_FLS_12_TEMPERATURE	FLS_12 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_13	RS485_FLS_13	FLS_13 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_13_TEMPERATURE	RS485_FLS_13_TEMPERATURE	FLS_13 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_14	RS485_FLS_14	FLS_14 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_14_TEMPERATURE	RS485_FLS_14_TEMPERATURE	FLS_14 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_15	RS485_FLS_15	FLS_15 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_15_TEMPERATURE	RS485_FLS_15_TEMPERATURE	FLS_15 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_2	RS485_FLS_2	FLS_2 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_2_TEMPERATURE	RS485_FLS_2_TEMPERATURE	FLS_2 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_3	RS485_FLS_3	FLS_3 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_3_TEMPERATURE	RS485_FLS_3_TEMPERATURE	FLS_3 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_4	RS485_FLS_4	FLS_4 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_4_TEMPERATURE	RS485_FLS_4_TEMPERATURE	FLS_4 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_5	RS485_FLS_5	FLS_5 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_5_TEMPERATURE	RS485_FLS_5_TEMPERATURE	FLS_5 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_6	RS485_FLS_6	FLS_6 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_6_TEMPERATURE	RS485_FLS_6_TEMPERATURE	FLS_6 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_7	RS485_FLS_7	FLS_7 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_7_TEMPERATURE	RS485_FLS_7_TEMPERATURE	FLS_7 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_8	RS485_FLS_8	FLS_8 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_8_TEMPERATURE	RS485_FLS_8_TEMPERATURE	FLS_8 (RS485): Sensor data: Temperature
+Digital inputs	RS485_FLS_9	RS485_FLS_9	FLS_9 (RS485): Sensor data: Fuel level
+Digital inputs	RS485_FLS_9_TEMPERATURE	RS485_FLS_9_TEMPERATURE	FLS_9 (RS485): Sensor data: Temperature
+General	BATTERY	BATTERY	Battery voltage (mV)
+General	CONNECTION_STATUS	CONNECTION_STATUS	Server connection status: 0 – not connected, 1 – connected to the server
+General	DAY_OF_WEEK	DAY_OF_WEEK	Day of the week: 1 – Sunday, 2 - Monday, 3 – Tuesday, etc.
+General	IRIDIUM_STATUS	IRIDIUM_STATUS	Iridium operating status
+General	POWER	POWER	Power supply voltage value (mV)
+General	SLEEP_MODE_STATUS	SLEEP_MODE_STATUS	"Sleep mode" state: 0 - deactivated, 1 - activated
+General	STATUS	STATUS	Device status
+General	TEMPERATURE	TEMPERATURE	Internal temperature (°С)
+General	TIME	TIME	Current time (sec) – number of seconds elapsed since midnight (86400 seconds in 24 hours)
+General	UNIX_TIME	UNIX_TIME	UNIX-time (sec) - number of seconds elapsed since January,1st 1970 (UTC)
+General	ACC_X	ACC_X	X-axis acceleration: -32768(-4G) ... 32767(+4G)
+General	ACC_Y	ACC_Y	Y-axis acceleration: -32768(-4G) ... 32767(+4G)
+General	ACC_Z	ACC_Z	Z-axis acceleration: -32768(-4G) ... 32767(+4G)
+General	WIFI_AP_CONNECTED	WIFI_AP_CONNECTED	Wi-Fi hotspot connection status: 0 –disconnected, 1 - connected
+General	USER_TAG0	USER_TAG0	USER TAG 1 value
+General	USER_TAG1	USER_TAG1	USER TAG 2 value
+General	USER_TAG2	USER_TAG2	USER TAG 3 value
+General	USER_TAG3	USER_TAG3	USER TAG 4 value
+General	USER_TAG4	USER_TAG4	USER TAG 5 value
+General	USER_TAG5	USER_TAG5	USER TAG 6 value
+General	USER_TAG6	USER_TAG6	USER TAG 7 value
+General	USER_TAG7	USER_TAG7	USER TAG 8 value
+General	USER_ARRAY_SIZE	USER_ARRAY_SIZE	User array size
+General	POINT_IS_SAVED	POINT_IS_SAVED	The point is saved
+General	UPTIME	UPTIME	Working time from the previous start (mc)
+Navigation	ACCELERATION	ACCELERATION	Acceleration (mm/s2)
+Navigation	ALTITUDE	ALTITUDE	Altitude (m)
+Navigation	ANGLE	ANGLE	Direction angle (°)
+Navigation	ANGULAR_ACC	ANGULAR_ACC	Angular acceleration (mm/s2)
+Navigation	GEOFENCE	GEOFENCE	Current geofence number
+Navigation
+	GEOZONE_PROPERTY_1
+	GEOZONE_PROPERTY_1
+	First property of the geofence
+Navigation
+	GEOZONE_PROPERTY_2
+	GEOZONE_PROPERTY_2
+	Second property of the geofence
+Navigation
+	GEOZONE_PROPERTY_3
+	GEOZONE_PROPERTY_3
+	Third property of the geofence
+Navigation
+	GEOZONE_PROPERTY_4
+	GEOZONE_PROPERTY_4
+	Fourth property of the geofence
+Navigation	HDOP	HDOP	Horizontal delusion of precision, multiplied by 10 (HDOP * 10)
+Navigation	ARE_COORDINATES_VALID	ARE_COORDINATES_VALID	"GPS coordinates are received" state: 0 – no coordinates, 1 - coordinates are received
+Navigation	SATELLITES_NUMBER	SATELLITES_NUMBER	Number of satellites for coordinates receiving
+Navigation	SPEED	SPEED	Speed value (km/h)
+Navigation	MILEAGE	MILEAGE	Mileage according to GPS
+Navigation	LATITUDE	LATITUDE	Latitude multiplied by 1000000
+Navigation	LONGITUDE	LONGITUDE	Longtitude multiplied by 1000000
+Navigation	PDOP	PDOP	Position deletion of precision
+Navigation
+	GNSS_ANTENNA_SOURCE
+	GNSS_ANTENNA_SOURCE
+	1 - External, 0 - Internal
+Outputs	OUT_0	OUT_0	State of ouput 0: 0 or 1
+Outputs	OUT_1	OUT_1	State of ouput 1: 0 or 1
+Outputs	OUT_2	OUT_2	State of ouput 2: 0 or 1
+Outputs	OUT_3	OUT_3	State of ouput 3: 0 or 1
+Refrigerator	FRIDGE_COMP_1_DEFROST	FRIDGE_COMP_1_DEFROST	Compartment 1. “defrost” status
+Refrigerator	FRIDGE_COMP_1_DOOR	FRIDGE_COMP_1_DOOR	Compartment 1. “door is opened” status
+Refrigerator	FRIDGE_COMP_1_EVAPORATOR	FRIDGE_COMP_1_EVAPORATOR	Compartment 1. Temperature of evaporator
+Refrigerator	FRIDGE_COMP_1_IS_ON	FRIDGE_COMP_1_IS_ON	“Compartment 1 is on” status
+Refrigerator	FRIDGE_COMP_1_POWER_MODE	FRIDGE_COMP_1_POWER_MODE	Compartment 1. Power mode: 0 - diesel, 1 - electric
+Refrigerator	FRIDGE_COMP_1_RETURN_AIR	FRIDGE_COMP_1_RETURN_AIR	Compartment 1. Temperature of the return air
+Refrigerator	FRIDGE_COMP_1_RUN_MODE	FRIDGE_COMP_1_RUN_MODE	Compartment 1. Run mode: 0 - cyclic, 1 - continious
+Refrigerator	FRIDGE_COMP_1_SET_POINT	FRIDGE_COMP_1_SET_POINT	Compartment 1. Set temperature at the compartment
+Refrigerator	FRIDGE_COMP_1_SUPPLY_AIR	FRIDGE_COMP_1_SUPPLY_AIR	Compartment 1. Temperature of the supplied air
+Refrigerator	FRIDGE_COMP_2_DEFROST	FRIDGE_COMP_2_DEFROST	Compartment 2. “defrost” status
+Refrigerator	FRIDGE_COMP_2_DOOR	FRIDGE_COMP_2_DOOR	Compartment 2. “door is opened” status
+Refrigerator	FRIDGE_COMP_2_EVAPORATOR	FRIDGE_COMP_2_EVAPORATOR	Compartment 2. Temperature of evaporator
+Refrigerator	FRIDGE_COMP_2_IS_ON	FRIDGE_COMP_2_IS_ON	“Compartment 2 is on” status
+Refrigerator	FRIDGE_COMP_2_POWER_MODE	FRIDGE_COMP_2_POWER_MODE	Compartment 2. Power mode: 0 - diesel, 1 - electric
+Refrigerator	FRIDGE_COMP_2_RETURN_AIR	FRIDGE_COMP_2_RETURN_AIR	Compartment 2. Temperature of the return air
+Refrigerator	FRIDGE_COMP_2_RUN_MODE	FRIDGE_COMP_2_RUN_MODE	Compartment 2. Run mode: 0 - cyclic, 1 - continious
+Refrigerator	FRIDGE_COMP_2_SET_POINT	FRIDGE_COMP_2_SET_POINT	Compartment 2. Set temperature at the compartment
+Refrigerator	FRIDGE_COMP_2_SUPPLY_AIR	FRIDGE_COMP_2_SUPPLY_AIR	Compartment 2. Temperature of the supplied air
+Refrigerator	FRIDGE_COMP_3_DEFROST	FRIDGE_COMP_3_DEFROST	Compartment 3. “defrost” status
+Refrigerator	FRIDGE_COMP_3_DOOR	FRIDGE_COMP_3_DOOR	Compartment 3. “door is opened” status
+Refrigerator	FRIDGE_COMP_3_EVAPORATOR	FRIDGE_COMP_3_EVAPORATOR	Compartment 3. Temperature of evaporator
+Refrigerator	FRIDGE_COMP_3_IS_ON	FRIDGE_COMP_3_IS_ON	“Compartment 3 is on” status
+Refrigerator	FRIDGE_COMP_3_POWER_MODE	FRIDGE_COMP_3_POWER_MODE	Compartment 3. Power mode: 0 - diesel, 1 - electric
+Refrigerator	FRIDGE_COMP_3_RETURN_AIR	FRIDGE_COMP_3_RETURN_AIR	Compartment 3. Temperature of the return air
+Refrigerator	FRIDGE_COMP_3_RUN_MODE	FRIDGE_COMP_3_RUN_MODE	Compartment 3. Run mode: 0 - cyclic, 1 - continious
+Refrigerator	FRIDGE_COMP_3_SET_POINT	FRIDGE_COMP_3_SET_POINT	Compartment 3. Set temperature at the compartment
+Refrigerator	FRIDGE_COMP_3_SUPPLY_AIR	FRIDGE_COMP_3_SUPPLY_AIR	Compartment 3. Temperature of the supplied air
+Refrigerator	FRIDGE_NO_CONNECTION	FRIDGE_NO_CONNECTION	State of connection loss with the refrigeration unit: 0 – connected, 1 - disconnected
+Refrigerator	FRIDGE_TEMP_1	FRIDGE_TEMP_1	Temperature value from sensor 1
+Refrigerator	FRIDGE_TEMP_1_IS_AVAILABLE	FRIDGE_TEMP_1_IS_AVAILABLE	Temperature value from sensor 1 is available
+Refrigerator	FRIDGE_TEMP_2	FRIDGE_TEMP_2	Temperature value from sensor 2
+Refrigerator	FRIDGE_TEMP_2_IS_AVAILABLE	FRIDGE_TEMP_2_IS_AVAILABLE	Temperature value from sensor 2 is available
+Refrigerator	FRIDGE_TEMP_3	FRIDGE_TEMP_3	Temperature value from sensor 3
+Refrigerator	FRIDGE_TEMP_3_IS_AVAILABLE	FRIDGE_TEMP_3_IS_AVAILABLE	Temperature value from sensor 3 is available
+Refrigerator	FRIDGE_TEMP_4	FRIDGE_TEMP_4	Temperature value from sensor 4
+Refrigerator	FRIDGE_TEMP_4_IS_AVAILABLE	FRIDGE_TEMP_4_IS_AVAILABLE	Temperature value from sensor 4 is available
+Refrigerator	FRIDGE_TEMP_5	FRIDGE_TEMP_5	Temperature value from sensor 5
+Refrigerator	FRIDGE_TEMP_5_IS_AVAILABLE	FRIDGE_TEMP_5_IS_AVAILABLE	Temperature value from sensor 5 is available
+Refrigerator	FRIDGE_TEMP_6	FRIDGE_TEMP_6	Temperature value from sensor 6
+Refrigerator	FRIDGE_TEMP_6_IS_AVAILABLE	FRIDGE_TEMP_6_IS_AVAILABLE	Temperature value from sensor 6 is available
+Refrigerator	FRIDGE_TYPE	FRIDGE_TYPE	Refrigerator type: 1 - Carrirer , 2 - iBox , 3 - Euroscan
+GSM	GSM-UNIT_ENABLED	GSM-UNIT_ENABLED	GSM-unit working: 0 – the unit is off, 1 -the unit is on.
+GSM	GPRS_CONNECTED	GPRS_CONNECTED	GPRS-connection status: 0 – no connection, 1 – connection is established
+GSM	ACTIVE_CALL	ACTIVE_CALL	"Making Voice Call" status: 0 – no call, 1 – call is made at the moment
+GSM
+	GSM_ANTENNA_SOURCE
+	GSM_ANTENNA_SOURCE
+	1 - External, 0 - Internal
+GSM	GSM_REGISTERED	GSM_REGISTERED	"Registered in GSM network" status: 0 – not registered, 1 - registered
+GSM	GSM_MCC	GSM_MCC	Country mobile code: 0-unavailable
+GSM	GSM_MNC	GSM_MNC	Network mobile code: 0-unavailable
+GSM	GSM_LAC	GSM_LAC	Area code: 0-unavailable
+GSM	GSM_CID	GSM_CID	Cell id: 0-unavailable
+GSM	GSM_ACTIVE_SIM_SLOT	GSM_ACTIVE_SIM_SLOT	Number of active SIM card`s slot
+GSM	GSM_RSSI	GSM_RSSI	GSM signal 0..31
+GSM	PUSH_TO_TALK_BUTTON_STATUS	PUSH_TO_TALK_BUTTON_STATUS	State of push-to-talk button: 0 – not pressed, 1 – pressed
+GSM	GSM_JAMMING	GSM_JAMMING	0 - jamming not detected, 1 – jamming detected
+DIgital inputs
+	BLUETOOTH_0 - BLUETOOTH_63
+	BLUETOOTH_0 - BLUETOOTH_63
+	
+
+Contain BLUETOOTH_0 to
+
+_63 values
+Digital inputs
+	MODBUS_0 - MODBUS_63
+	MODBUS_0 - MODBUS_63
+	Contain MODBUS_0 to MODBUS_63 values
+
+ 
+Appendix B. List of tag IDs in scripting language context
+Identifier	Tag name	Size	Appendix
+0x00	RS232[0]	2	
+0x01	RS232[1]	2	
+0x02	CAN8BITR0	1	
+0x03	CAN8BITR1	1	
+0x04	CAN8BITR2	1	
+0x05	CAN8BITR3	1	
+0x06	CAN8BITR4	1	
+0x07	CAN8BITR5	1	
+0x08	CAN8BITR6	1	
+0x09	CAN8BITR7	1	
+0x0A	CAN8BITR8	1	
+0x0B	CAN8BITR9	1	
+0x0C	CAN8BITR10	1	
+0x0D	CAN8BITR11	1	
+0x0E	CAN8BITR12	1	
+0x0F	CAN8BITR13	1	
+0x10	CAN8BITR14	1	
+0x11	CAN16BITR0	2	
+0x12	CAN16BITR1	2	
+0x13	CAN16BITR2	2	
+0x14	CAN16BITR3	2	
+0x15	CAN16BITR4	2	
+0x16	CAN32BITR0	4	
+0x17	CAN32BITR1	4	
+0x18	CAN32BITR2	4	
+0x19	CAN32BITR3	4	
+0x1A	CAN32BITR4	4	
+0x1B	RS485. FLS 0. Value	2	
+0x1C	RS485. FLS 1. Value	2	
+0x1D	RS485. FLS 2. Value	2	
+0x1E	RS485. FLS 3. Value	2	
+0x1F	RS485. FLS 4. Value	2	
+0x20	RS485. FLS 5. Value	2	
+0x21	RS485. FLS 6. Value	2	
+0x22	RS485. FLS 7. Value	2	
+0x23	RS485. FLS 8. Value	2	
+0x24	RS485. FLS 9. Value	2	
+0x25	RS485. FLS 10. Value	2	
+0x26	RS485. FLS 11. Value	2	
+0x27	RS485. FLS 12. Value	2	
+0x28	RS485. FLS 13. Value	2	
+0x29	RS485. FLS 14. Value	2	
+0x2A	RS485. FLS 15. Value	2	
+0x2B	RS232. FLS 0. Temperature	1	
+0x2C	RS232. FLS 1. Temperature	1	
+0x2D	RS485. FLS 0. Temperature	1	
+0x2E	RS485. FLS 1. Temperature	1	
+0x2F	RS485. FLS 2. Temperature	1	
+0x30	RS485. FLS 3. Temperature	1	
+0x31	RS485. FLS 4. Temperature	1	
+0x32	RS485. FLS 5. Temperature	1	
+0x33	RS485. FLS 6. Temperature	1	
+0x34	RS485. FLS 7. Temperature	1	
+0x35	RS485. FLS 8. Temperature	1	
+0x36	RS485. FLS 9. Temperature	1	
+0x37	RS485. FLS 10. Temperature	1	
+0x38	RS485. FLS 11. Temperature	1	
+0x39	RS485. FLS 12. Temperature	1	
+0x3A	RS485. FLS 13. Temperature	1	
+0x3B	RS485. FLS 14. Temperature	1	
+0x3C	RS485. FLS 15. Temperature	1	
+0x3D	CAN8BITR15	1	
+0x3E	CAN8BITR16	1	
+0x3F	CAN8BITR17	1	
+0x40	CAN8BITR18	1	
+0x41	CAN8BITR19	1	
+0x42	CAN8BITR20	1	
+0x43	CAN8BITR21	1	
+0x44	CAN8BITR22	1	
+0x45	CAN8BITR23	1	
+0x46	CAN8BITR24	1	
+0x47	CAN8BITR25	1	
+0x48	CAN8BITR26	1	
+0x49	CAN8BITR27	1	
+0x4A	CAN8BITR28	1	
+0x4B	CAN8BITR29	1	
+0x4C	CAN8BITR30	1	
+0x4D	CAN16BITR5	2	
+0x4E	CAN16BITR6	2	
+0x4F	CAN16BITR7	2	
+0x50	CAN16BITR8	2	
+0x51	CAN16BITR9	2	
+0x52	CAN16BITR10	2	
+0x53	CAN16BITR11	2	
+0x54	CAN16BITR12	2	
+0x55	CAN16BITR13	2	
+0x56	CAN16BITR14	2	
+0x57	CAN32BITR5	4	
+0x58	CAN32BITR6	4	
+0x59	CAN32BITR7	4	
+0x5A	CAN32BITR8	4	
+0x5B	CAN32BITR9	4	
+0x5C	CAN32BITR10	4	
+0x5D	CAN32BITR11	4	
+0x5E	CAN32BITR12	4	
+0x5F	CAN32BITR13	4	
+0x60	CAN32BITR14	4	
+0x61	PressurePro	2*34+4	The last 4 bytes of the array should
+have 1 value if the transmission
+to the server is required,
+or 0 if the transmission is not required.
+0x62	UserTag_0	4	
+0x63	UserTag_1	4	
+0x64	UserTag_2	4	
+0x65	UserTag_3	4	
+0x66	UserTag_4	4	
+0x67	UserTag_5	4	
+0x68	UserTag_6	4	
+0x69	UserTag_7	4	
+0x6A	UserArray	Lower byte = array length	
+0x6B	Refrigerator data	The structure is identical to the one described in the Galileosky protocol description	
+0x6C	CAN_A0	4	
+0x6D	CAN_A1	4	
+0x6E	CAN_B0	4	
+0x6F	CAN_B1	4	
+0x70
+	
+
+BLUE_TOOTH_0
+	4	
+0x71
+	BLUE_TOOTH_1
+	4
+	
+0x72
+	BLUE_TOOTH_2
+	4
+	
+0x73
+	BLUE_TOOTH_3
+	4
+	
+0x74
+	BLUE_TOOTH_4
+	4
+	
+0x75
+	BLUE_TOOTH_5
+	4
+	
+0x76
+	BLUE_TOOTH_6	4
+	
+0x77
+	BLUE_TOOTH_7
+	4
+	
+0x78
+	BLUE_TOOTH_8
+	4
+	
+0x79
+	BLUE_TOOTH_9
+	4	
+0x7A
+	BLUE_TOOTH_10
+	4
+	
+0x7B
+	BLUE_TOOTH_11
+	4
+	
+0x7C
+	BLUE_TOOTH_12
+	4
+	
+0x7D
+	BLUE_TOOTH_13
+	4
+	
+0x7E
+	BLUE_TOOTH_14
+	4
+	
+0x7F
+	BLUE_TOOTH_15
+	4
+	
+0x80
+	BLUE_TOOTH_16
+	4
+	
+0x81
+	BLUE_TOOTH_17
+	4
+	
+0x82
+	BLUE_TOOTH_18
+	4
+	
+0x83
+	BLUE_TOOTH_19
+	4
+	
+0x84	BLUE_TOOTH_20	4	
+0x85	​BLUE_TOOTH_21
+	4
+	
+0x86
+	BLUE_TOOTH_22
+	4
+	
+0x87
+	BLUE_TOOTH_23
+	4
+	
+0x88
+	BLUE_TOOTH_24
+	4
+	
+0x89
+	BLUE_TOOTH_25
+	4
+	
+0x8A
+	BLUE_TOOTH_26
+	4
+	
+0x8B
+	BLUE_TOOTH_27
+	4
+	
+0x8C
+	BLUE_TOOTH_28
+	4
+	
+0x8D
+	BLUE_TOOTH_29
+	4
+	
+0x8E
+	BLUE_TOOTH_30
+	4
+	
+​0x8F
+	BLUE_TOOTH_31
+	4
+	
+0x90
+	BLUE_TOOTH_32
+	4
+	
+0x91
+	BLUE_TOOTH_33
+	4
+	
+0x92
+	BLUE_TOOTH_34
+	4
+	
+0x93
+	BLUE_TOOTH_35
+	4
+	
+0x94
+	BLUE_TOOTH_36
+	4
+	
+0x95
+	BLUE_TOOTH_37
+	4
+	
+0x96
+	BLUE_TOOTH_38
+	4
+	
+0x97
+	BLUE_TOOTH_39
+	4
+	
+0x98
+	BLUE_TOOTH_40
+	4	
+0x99
+	BLUE_TOOTH_41
+	4
+	
+0x9A
+	BLUE_TOOTH_42
+	4
+	
+0x9B
+	BLUE_TOOTH_43
+	4
+	
+0x9C
+	BLUE_TOOTH_44
+	4
+	
+0x9D
+	BLUE_TOOTH_45
+	4
+	
+0x9E
+	BLUE_TOOTH_46
+	4
+	
+0x9F
+	BLUE_TOOTH_47
+	4
+	
+0xA0
+	BLUE_TOOTH_48
+	4
+	
+0xA1
+	BLUE_TOOTH_49
+	4
+	
+0xA2
+	BLUE_TOOTH_50
+	4
+	
+0xA3
+	BLUE_TOOTH_51
+	4
+	
+0xA4
+	BLUE_TOOTH_52
+	4
+	
+0xA5
+	BLUE_TOOTH_53
+	4
+	
+0xA6
+	BLUE_TOOTH_54
+	4
+	
+0xA7
+	BLUE_TOOTH_55
+	4
+	
+0xA8
+	BLUE_TOOTH_56
+	4
+	
+0xA9
+	BLUE_TOOTH_57
+	4
+	
+0xAA
+	BLUE_TOOTH_58
+	4
+	
+0xAB
+	BLUE_TOOTH_59
+	4
+	
+0xAC
+	BLUE_TOOTH_60
+	4
+	
+0xAD
+	BLUE_TOOTH_61
+	4
+	
+0xAE
+	BLUE_TOOTH_62
+	4
+	
+0xAF
+	BLUE_TOOTH_63
+	4	
+
+ 
+Addresses for writing to Modbus tags
+
+Writing to Modbus tags is only available starting with 42 firmware version.
+Address	Tag name	Size
+0xB0	MODBUS_0	4
+0xB1	MODBUS_1	4
+0xB2	MODBUS_2	4
+0xB3	MODBUS_3	4
+0xB4	MODBUS_4	4
+0xB5	MODBUS_5	4
+0xB6	MODBUS_6	4
+0xB7	MODBUS_7	4
+0xB8	MODBUS_8	4
+0xB9	MODBUS_9	4
+0xBA	MODBUS_10	4
+0xBB	MODBUS_11	4
+0xBC	MODBUS_12	4
+0xBD	MODBUS_13	4
+0xBE	MODBUS_14	4
+0xBF	MODBUS_15	4
+0xC0	MODBUS_16	4
+0xC1	MODBUS_17	4
+0xC2	MODBUS_18	4
+0xC3	MODBUS_19	4
+0xC4	MODBUS_20	4
+0xC5	MODBUS_21	4
+0xC6	MODBUS_22	4
+0xC7	MODBUS_23	4
+0xC8	MODBUS_24	4
+0xC9	MODBUS_25	4
+0xCA	MODBUS_26	4
+0xCB	MODBUS_27	4
+0xCC	MODBUS_28	4
+0xCD	MODBUS_29	4
+0xCE	MODBUS_30	4
+0xCF	MODBUS_31	4
+0xD0	MODBUS_32	4
+0xD1	MODBUS_33	4
+0xD2	MODBUS_34	4
+0xD3	MODBUS_35	4
+0xD4	MODBUS_36	4
+0xD5	MODBUS_37	4
+0xD6	MODBUS_38	4
+0xD7	MODBUS_39	4
+0xD8	MODBUS_40	4
+0xD9	MODBUS_41	4
+0xDA	MODBUS_42	4
+0xDB	MODBUS_43	4
+0xDC	MODBUS_44	4
+0xDD	MODBUS_45	4
+0xDE	MODBUS_46	4
+0xDF	MODBUS_47	4
+0xE0	MODBUS_48	4
+0xE1	MODBUS_49	4
+0xE2	MODBUS_50	4
+0xE3	MODBUS_51	4
+0xE4	MODBUS_52	4
+0xE5	MODBUS_53	4
+0xE6	MODBUS_54	4
+0xE7	MODBUS_55	4
+0xE8	MODBUS_56	4
+0xE9	MODBUS_57	4
+0xEA	MODBUS_58	4
+0xEB	MODBUS_59	4
+0xEC	MODBUS_60	4
+0xED	MODBUS_61	4
+0xEE	MODBUS_62	4
+0xEF	MODBUS_63	4
+
+
+Addresses for TPMS tyre sensors
+
+Writing data to TPMS tyre sensors is available starting with 43.3 firmware version. 
+Address
+	Tag name
+	Size
+
+0x100
+	WHEEL_0
+	3
+0x101
+	WHEEL_1
+	3
+0x102
+	WHEEL_2
+	3
+0x103
+	WHEEL_3
+	3
+0x104
+	WHEEL_4
+	3
+0x105
+	WHEEL_5
+	3
+0x106
+	WHEEL_6
+	3
+0x107
+	WHEEL_7
+	3
+0x108
+	WHEEL_8
+	3
+0x109
+	WHEEL_9
+	3
+0x10A
+	WHEEL_10
+	3
+0x10B
+	WHEEL_11
+	3
+0x10C
+	WHEEL_12
+	3
+0x10D
+	WHEEL_13
+	3
+0x10E
+	WHEEL_14
+	3
+0x10F
+	WHEEL_15
+	3
+0x110
+	WHEEL_16
+	3
+0x111
+	WHEEL_17
+	3
+0x112
+	WHEEL_18
+	3
+0x113
+	WHEEL_19
+	3
+0x114
+	WHEEL_20
+	3
+0x115
+	WHEEL_21
+	3
+0x116
+	WHEEL_22
+	3
+0x117
+	WHEEL_23
+	3
+0x118
+	WHEEL_24
+	3
+0x119
+	WHEEL_25
+	3
+0x11A
+	WHEEL_26
+	3
+0x11B
+	WHEEL_27
+	3
+0x11C
+	WHEEL_28
+	3
+0x11D
+	WHEEL_29
+	3
+0x11E
+	WHEEL_30
+	3
+0x11F
+	WHEEL_31
+	3
+0x120
+	WHEEL_32
+	3
+0x121
+	WHEEL_33
+	3
+
+
+Addresses for writing to iButton tags
+
+Writing to iButton tags using the TagWriteValue64 function is available starting with firmware version 43.3. 
+Address
+	Tag name
+	Size
+0xF0
+	IBUTTON_0
+	8
+0xF1
+	IBUTTON_1
+	8
+
+
+Core library
+Including the library to the code
+Code
+
+#include <core>
+
+Core library functions
+
+heapspace - finding out the amount of free space in the stack/heap section of the script.
+
+Parameters:
+
+This function has no parameters.
+
+Returned value:
+
+The size of the free space (in bytes) in the stack/heap section.
+
+Example:
+Code
+
+main()
+{
+    new heap_free = heapspace();
+}
+
+funcidx - checking for the existence of a public function in the script.
+
+Parameters:
+
+const name[] - Name of the function.
+
+Returned value:
+
+Index of the function in the table of public functions, or -1 if the function with the specified name does not exist.
+Information 	
+
+The tested function must be declared with the public attribute or its name must begin with the @ symbol.
+
+Indexes of public functions start from 0.
+
+Example:
+Code
+
+forward MyFunction();
+public  MyFunction()
+    return 1; 
+main()
+{
+    new idx = funcidx("MyFunction");
+}
+
+
+numargs - getting the number of arguments received by the function, which can be useful for functions with a variable number of arguments.
+
+Parameters:
+
+This function has no parameters.
+
+Returned value:
+
+The number of arguments the calling function has.
+
+Example:
+Code
+
+PrintValues(...)
+{
+    new n = numargs();
+    Diagnostics("Number of arguments: %d", n);
+    for (new i = 0; i < n; ++i)
+        Diagnostics(" %d", getarg(i));
+} 
+main()
+{
+    // Output:
+    //   Number of arguments: 3
+    //    1
+    //    3
+    //    5
+    PrintValues(1, 3, 5);
+}
+
+getarg - getting the value of an argument received by reference (including through a variable number of arguments).
+
+Parameters:
+
+(arg, index=0)
+
+    arg - argument index (numbering starts with 0).
+    index - element index, if the specified argument is an array (otherwise the parameter can be skipped). 
+
+The returned value:
+
+The value of the argument by the specified index.
+
+Example:
+Code
+
+PrintValues(...)
+{
+    new n = numargs();
+    Diagnostics("Number of arguments: %d", n);
+    // Output the values of all function arguments.
+    for (new i = 0; i < n; ++i)
+    {
+        // Note that the index parameter is omitted from the getarg() call..
+        Diagnostics(" %d", getarg(i));
+    }
+} 
+PrintArray(a[], size = sizeof(a))
+{
+    Diagnostics("Array size: %d", size);
+    // Output all array elements.
+    for (new i = 0; i < size; ++i)
+    {
+        // The same as "Diagnostics(" %d", a[i]);".
+        // This time we are working with an array, so the index parameter must be specified.
+        Diagnostics(" %d", getarg(0, i));
+    }
+} 
+main()
+{
+    // Output:
+    //   Number of arguments: 3
+    //    1
+    //    3
+    //    5
+    //   Array size: 3
+    //    1
+    //    3
+    //    5
+    new arr[] = { 1, 3, 5 };
+    PrintValues(arr[0], arr[1], arr[2]);
+    PrintArray(arr);
+}
+
+setarg - changing the value of an argument received by reference (including through a variable number of arguments).
+
+Parameters:
+
+(arg, index=0, value)
+
+    arg - argument index (numbering starts with 0).
+    index - element index, if the specified argument is an array (otherwise the parameter can be skipped).
+    value - value to be passed in the argument.
+
+Returned value:
+
+1 if successful, or 0 if an incorrect argument index is specified.
+
+Example:
+Code
+
+IncValues(...)
+{
+    // Increment the value of all function arguments by 1.
+    // Note that in the setarg() call, the index parameter is omitted (sign "_").
+    for (new i = 0, n = numargs(); i < n; ++i)
+        setarg(i, _, getarg(i) + 1);
+}
+ 
+main()
+{
+    new a = 1, b = 3, c = 5;
+    Diagnostics("Before: %d %d %d", a, b, c); // Output: "Before: 1, 3, 5"
+    IncValues(a, b, c);
+    Diagnostics("After: %d %d %d", a, b, c); // Output: "After: 2, 4, 6"
+}
+
+tolower - setting the character to lower case.
+
+Parameters:
+
+(c)
+
+    c The character to be converted to lower case.
+
+Return value:
+
+A lowercase analog of the c character, if it exists, otherwise the original value of c.
+Information 	This function only works on Latin characters, it does not translate Cyrillic characters.
+
+Example:
+Code
+
+main()
+{
+    static string[] = "THE QUICK FOX JUMPS OVER THE LAZY DOG";
+    for (new i = 0; i < sizeof(string); ++i)
+        string[i] = tolower(string[i]);
+    // Output: "the quick fox jumps over the lazy dog"
+    Diagnostics(string);
+}
+
+toupper - setting the character to upper case.
+
+Parameters:
+
+(c)
+
+    c The character to be converted to uppercase.
+
+Return value:
+
+An uppercase analog of the c character, if it exists, otherwise the original value of c.
+Information 	This function only works on Latin characters, it does not translate Cyrillic characters.
+
+Example:
+Code
+
+main()
+{
+    static string[] = "the quick fox jumps over the lazy dog";
+    for (new i = 0; i < sizeof(string); ++i)
+        string[i] = toupper(string[i]);
+    // Output: "THE QUICK FOX JUMPS OVER THE LAZY DOG"
+    Diagnostics(string);
+}
+
+swapchars - rearranging the bytes of a cell in reverse order.
+
+Parameters:
+
+(c)
+
+    c The value which bytes are to be swapped.
+
+Returned value:
+
+The value of the argument c with the bytes swapped in reverse order (i.e., so that the very first byte becomes the last byte).
+Code
+
+main()
+{
+    // Output: "swapchars(): 11223344 -> 44332211"
+    new n = 0x11223344;
+    Diagnostics("swapchars(): %X -> %X", n, swapchars(n));
+}
+
+max - defineing the largest of the two numbers.
+
+Parameters:
+
+(value1, value2).
+
+    value1, value2 Two values, of which you must choose the one largest.
+
+Returned value:
+
+The largest value between value1 and value2.
+
+Example:
+Code
+
+main()
+{
+    // Output: "From 3 and 4 the biggest is 4"
+    new a = 3, b = 4;
+    Diagnostics("From %d and %d the biggest is %d", a, b, max(a, b));
+}
+
+clamp - bringing the number to the specified range.
+
+Parameters:
+
+(value, min=cellmin, max=cellmax)
+
+    value The number to be clamped to the range.
+    min Lower limit of the range.
+    max Upper limit of the range.
+
+Returned value:
+
+The value of the argument if it is in the min..max range.
+
+If value is less than the lower bound of the min range, it returns min.
+
+Otherwise (value is greater than the upper bound of the max range) returns max.
+
+Example:
+Code
+
+PrintClamped(value, min, max)
+{
+    Diagnostics("clamp(%d, %d, %d): %d", value, min, max, clamp(value, min, max));
+}
+ 
+main()
+{
+    PrintClamped(5,  1, 10); // Output: "clamp(5, 1, 10): 5"
+    PrintClamped(1,  1, 10); //        "clamp(1, 1, 10): 1"
+    PrintClamped(10, 1, 10); //        "clamp(10, 1, 10): 10"
+    PrintClamped(0,  1, 10); //        "clamp(0, 1, 10): 1"
+    PrintClamped(20, 1, 10); //        "clamp(20, 1, 10): 10"
+}
+
+
+Float library
+Warning
+	The library is only available on 7x terminals, starting from firmware 44.3, and for 10 with any firmware
+
+Including the library to the code
+Code
+
+#include <float>
+
+new Float: x - declaring a variable x of type Float
+
+Example:
+Code
+
+main()
+{  
+    new Float: x = 4.4;
+    new Float: y = 5.555;
+    new Float: w = 6.66666;
+    new Float: z = 7;
+    // Output: "x = 4.400000095, y = 5.554999828, w = 6.666659832, z = 7.000000000"
+    Diagnostics("x = %f, y = %f, w = %f, z = %f", x, y, w, z); 
+ }
+
+float - converting an integer number to a floating-point value.
+
+Parameters:
+
+(value)
+
+    value Integer
+
+Returned value:
+
+Returns the value of Float.
+
+Example:
+Code
+
+main()
+{     
+    new Float: x = float(42);
+   //Output: float(42) == 42.000000000
+   Diagnostics("float(42) == %f",x);
+}
+
+floatVar - converting a global EasyLogic variable of the float type for working with it in a pawn script.
+
+Parameters:
+
+(value)
+
+    value Floating point number
+
+Returned value:
+
+Returns the value of Float.
+
+Example:
+Code
+
+main()
+{     
+    new Float: x = floatVar(GetVar(gFloat));
+}
+
+strfloat - converting string to Float variable.
+
+Parameters:
+
+(const stringValue[])
+
+    const stringValue[] String with a number
+
+Returned value:
+
+Returns a Float value if successful and 0 if the conversion failed.
+
+Example:
+Code
+
+main()
+{     
+    //Output: strFloat(42.0) == 42.000000000
+   Diagnostics("strfloat(42.0) == %f",strfloat("42.0"));
+}
+
+floatmul - multiplication
+
+Parameters:
+
+(Float:oper1, Float:oper2)
+
+    Float:oper1, Float:oper2 Arguments of Float type
+
+Returned value:
+
+Multiplication result
+
+Example:
+Code
+
+main()
+{    
+    new Float: x = 21.0;
+    new Float: y = 2.0;
+    //Output: floatmul(x,y)=42.000000000
+    Diagnostics("floatmul(x,y)=%f",floatmul(x,y)); 
+}
+
+floatdiv - division
+
+Parameters:
+
+(Float:oper1, Float:oper2)
+
+    Float:oper1, Float:oper2 Arguments of Float type
+
+Returned value:
+
+The result of the division
+
+Example:
+Code
+
+main()
+{    
+    new Float: x = 84.0;
+    new Float: y = 2.0;
+    //Output: floatdiv(x,y)=42.000000000
+   Diagnostics("floatdiv(x,y)=%f",floatdiv(x,y)); 
+}
+
+floatadd - addition
+
+Parameters:
+
+(Float:oper1, Float:oper2)
+
+    Float:oper1, Float:oper2 Arguments of Float type
+
+Returned value:
+
+The result of the addition
+
+Example:
+Code
+
+main()
+{    
+    new Float: x = 25.0;
+    new Float: y = 17.0;
+    //Output: floatadd(x,y)=42.000000000
+   Diagnostics("floatadd(x,y)=%f",floatadd(x,y)); 
+}
+
+floatsub - subtraction
+
+Parameters:
+
+(Float:oper1, Float:oper2)
+
+    Float:oper1, Float:oper2 Arguments of Float type
+
+Returned value:
+
+Subtraction result
+
+Example:
+Code
+
+main()
+{    
+    new Float: x = 59.0;
+    new Float: y = 17.0;
+    //Output: floatsub(x,y)=42.000000000
+   Diagnostics("floatsub(x,y)=%f",floatsub(x,y)); 
+}
+
+floatfract - getting a fractional part
+
+Parameters:
+
+(Float:oper)
+
+    Float:oper The argument of type Float
+
+Returned value:
+
+The fractional part of a number
+
+Example:
+Code
+
+main()
+{    
+    new Float: x = 42.25;
+    //Output: floatfract(x)=42.250000000
+    Diagnostics("floatfract(x)=%f",floatfract(x));
+}
+
+floatround - rounding
+
+Parameters:
+
+(Float:value, floatround_method:method=floatround_round)
+
+    Float:value Argument of Float type
+    floatround_method:method rounding method
+
+Code
+
+const floatround_method: {
+  floatround_round = 0, // standard (the fractional part of 0.5 is rounded up
+  floatround_floor,     // rounding down
+  floatround_ceil,     // rounding up
+  floatround_tozero,    // round to zero
+  floatround_unbiased   // standard (the fractional part of 0.5 is rounded up
+};
+
+Returned value:
+
+Rounding result
+
+Example:
+Code
+
+main()
+{      
+    const Float: float_value = 42.0;
+    new int_value = floatround(float_value, floatround_floor);
+    // Output: "Real: 42.000000"
+    Diagnostics("Real: %f", float_value);
+     // Output: "Integer: 42"
+    Diagnostics("Integer: %d", int_value); 
+}
+
+floatcmp - comparison
+
+Parameters:
+
+(Float:oper1, Float:oper2)
+
+    Float:oper1, Float:oper2 Arguments of Float type
+
+Returned value:
+
+Result of the comparison
+
+Example:
+Code
+
+PrintFloatCmp(Float:oper1, Float:oper2)
+{
+    Diagnostics("floatcmp(%f, %f): %d", oper1, oper2, floatcmp(oper1, oper2));
+}
+main()
+{      
+    PrintFloatCmp(2.0, 1.0);  // "floatcmp(2.00, 1.00): 1"
+    PrintFloatCmp(1.0, 2.0);  // "floatcmp(1.00, 2.00): -1"
+    PrintFloatCmp(1.0, 1.0);  // "floatcmp(1.00, 1.00): 0"
+    PrintFloatCmp(0.0, -0.0); // "floatcmp(0.00, 0.00): 0"
+}
+
+floatpower - exponentiation of a number
+
+Parameters:
+
+(Float:value, exponent)
+
+    Float:oper The argument of type Float
+    exponent Degree
+
+Returned value:
+
+Exponentiation result
+
+Example:
+Code
+
+main()
+{    
+    //Output: floatpower(4.0, 3.0)=64.000000000
+    Diagnostics("floatpower(4.0, 3.0)=%f",floatpower(4.0, 3.0));
+}
+
+floatsqroot - getting the square root of a value
+
+Parameters:
+
+(Float:value)
+
+    Float:oper Argument of type Float
+
+Returned value:
+
+The square root of the value
+
+Example:
+Code
+
+main()
+{    
+    //Output: floatsqroot(9.0)=3.000000000
+    Diagnostics("floatsqroot(9.0)=%f",floatsqroot(9.0));
+}
+
+floatlog - calculating the logarithm of a number.
+
+Parameters:
+
+(Float:value, Float:base=10.0)
+
+    Float:value The value from which you want to find the logarithm.
+    Float:base The base of the logarithm (optional parameter; the default is to calculate the decimal logarithm).
+
+Return value:
+
+The logarithm of the value number by base.
+
+Example:
+Code
+
+main()
+{    
+    new Float: result = floatlog(81.0, 3.0);
+    Diagnostics("%f", result); // Output: "4.0"
+}
+
+floatsin - calculating the sine of the angle.
+
+Parameters:
+
+(Float:value, anglemode:mode=radian)
+
+    Float:value The angle from which you want to find the sine.
+
+Code
+
+const anglemode: {
+  radian = 0,
+  degrees,
+  grades
+};
+
+    anglemode:mode Angle units (optional; by default the angle is measured in radians).
+
+Returned value:
+
+The sine of the angle.
+
+Example:
+Code
+
+main()
+{
+    const Float:FLOAT_PI = 3.1415926535;
+    new Float: result = floatsin(FLOAT_PI / 6.0); // sin(pi/6) = 1/2
+    Diagnostics("%f", result); // Output: "0.5000"
+}
+
+floatcos - calculating the cosine of an angle.
+
+Parameters:
+
+(Float:value, anglemode:mode=radian)
+
+    Float:value Angle from which you want to find the cosine.
+
+Code
+
+const anglemode: {
+  radian = 0,
+  degrees,
+  grades
+};
+
+    anglemode:mode Angle units (optional; by default the angle is measured in radians).
+
+Returned value:
+
+The cosine of the angle.
+
+Example:
+Code
+
+main()
+{
+    const Float:FLOAT_PI = 3.1415926535;
+    new Float: result = floatcos(FLOAT_PI / 6.0); // cos(pi/6) = root(3)/2
+    Diagnostics("%f", result); // Output: "0.8660"
+}
+
+floattan - calculating the angle tangent.
+
+Parameters:
+
+(Float:value, anglemode:mode=radian)
+
+    Float:value The angle from which you want to find the tangent.
+
+Code
+
+const anglemode: {
+  radian = 0,
+  degrees,
+  grades
+}
+
+    anglemode:mode Angle units (optional; by default the angle is measured in radians).
+
+Returned value:
+
+The tangent of the angle.
+
+Example:
+Code
+
+main()
+{
+    const Float:FLOAT_PI = 3.1415926535;
+    new Float: result = floattan(FLOAT_PI / 6.0); // tg(pi/6) = root(3)/3
+    Diagnostics("%f", result); // Output: "0.5773"
+}
+
+floatabs - getting the absolute value
+
+Parameters:
+
+(Float:value)
+
+    Float:value Argument of the Float type
+
+Returned value:
+
+Absolute value
+
+Example:
+Code
+
+main()
+{      
+    new Float: y = -2.0;   
+    //Output: floatabs(y)=2.000000000
+    Diagnostics("floatabs(y)=%f",floatabs(y));
+}
+
+ 
+
+Float operators: *,/,>,<,>=,<=,==,!=
+Code
+
+main()
+{
+    new Float: x = 4.5;
+    new Float: y = -5.3;
+ 
+    //Output: x*y=-23.850000381
+//          x/y=-0.849056625
+//          x+y=-0.800000190
+//          x-y=9.800000190
+//          x>y=1
+//          x<y=0
+//          x==y=0
+//          x!y=1  
+    Diagnostics("x*y=%f", x*y);
+    Diagnostics("x/y=%f", x/y);
+    Diagnostics("x+y=%f", x+y);
+    Diagnostics("x-y=%f", x-y);    
+    Diagnostics("x>y=%d", x>y);
+    Diagnostics("x<y=%d", x<y);
+    Diagnostics("x==y=%d", x==y);
+    Diagnostics("x!y=%d", x!=y);
+}
+
+
+Fixed library
+Warning
+	The library is only available on 7x terminals, starting from firmware 44.3, and for 10 with any firmware
+
+Including the library to the code
+Code
+
+#include <fixed>
+
+new Fixed: x; - declaring an x variable of Fixed type with precision to 3 decimal places.
+
+Example:
+Code
+
+main()
+{  
+    new Fixed: x = 4.4;
+    new Fixed: y = 5.555;
+    new Fixed: w = 6.66666;
+    new Fixed: z = 7;
+    // Output: "x = 4400, y = 5555, w = 6666, z = 7000"
+    Diagnostics("x = %d, y = %d, w = %d, z = %d", x, y, w, z); 
+ }
+
+strfixed - converting a string to a Fixed variable.
+
+Parameters:
+
+(const stringValue[])
+
+    const stringValue[] - String with a number
+
+Returned value:
+
+Returns Fixed if successful and 0 if the conversion failed.
+
+Example:
+Code
+
+main()
+{     
+    //Output: strfixed(44.2) == 44200
+    Diagnostics("strfixed(44.2) == %d",strfixed("44.2"));
+}
+
+fmul - multiplication
+
+Parameters:
+
+(Fixed:oper1, Fixed:oper2)
+
+    Fixed:oper1, Fixed:oper2 - Arguments of type Fixed
+
+Returned value:
+
+Multiplication result
+
+Example:
+Code
+
+main()
+{    
+    new Fixed: x = 4.5;
+    new Fixed: y = -5.3;
+    //Output: fmul(x,y)=-23849
+    Diagnostics("fmul(x,y)=%d",fmul(x,y)); 
+}
+
+fdiv - division
+
+Parameters:
+
+(Fixed:oper1, Fixed:oper2)
+
+    Fixed:oper1, Fixed:oper2 - Arguments of type Fixed
+
+Returned value:
+
+The result of the division
+
+Example:
+Code
+
+main()
+{    
+    new Fixed: x = 4.5;
+    new Fixed: y = -5.3;
+    //Output: fdiv(x,y)=-848
+    Diagnostics("fdiv(x,y)=%d",fdiv(x,y)); 
+}
+
+ffract - getting the fractional part (the remainder of division by 1000)
+
+Parameters:
+
+(Fixed:oper)
+
+    Fixed:oper -Argument of Fixed type
+
+Returned value:
+
+The fractional part of the number
+
+Example:
+Code
+
+main()
+{    
+    new Fixed: x = 4.5;
+    //Output: ffract(x)=500
+    Diagnostics("ffract(x)=%d",ffract(x));
+}
+
+ 
+
+fround - rounding
+
+Parameters:
+
+(Fixed:value, fround_method:method=fround_round)
+
+    Fixed:oper - Argument of Fixed type
+    fround_method:method - rounding method
+
+Code
+
+const fround_method: {
+  fround_round = 0, // Standard (the fractional part of 0.5 is rounded up
+  fround_floor,     // rounding down
+  fround_ceil,     // rounding up
+  fround_tozero,    // round down if > 0, round up if < 0
+  fround_unbiased   // round up to an even number if the fractional part is exactly 0.5
+};
+
+Returned value:
+
+Rounding result
+
+Example:
+Code
+
+main()
+{    
+    new Fixed: x = 4.5;
+    //Output: fround(x)=5
+    Diagnostics("fround(x)=%d",fround(x));
+}
+
+fpower - exponentiation of a number
+
+Parameters:
+
+(Fixed:value, exponent)
+
+    Fixed:oper - Fixed type argument
+    exponent - exponent
+
+Returned value:
+
+The result of exponentiation
+
+Example:
+Code
+
+main()
+{    
+    new Fixed: x = 4.5;
+    //Output: fpower(x)=20250
+    Diagnostics("fpower(x)=%d",fpower(x));
+}
+
+fsqroot - getting the square root of a value
+
+Parameters:
+
+(Fixed:value)
+
+    Fixed:oper - The argument of type Fixed
+
+Returned value:
+
+The square root of the value
+
+Example:
+Code
+
+main()
+{    
+    new Fixed: x = 4.5;
+    //Output: fsqroot(x)=2121
+    Diagnostics("fsqroot(x)=%d",fsqroot(x));
+}
+
+fabs - getting the absolute value
+
+Parameters:
+
+(Fixed:value)
+
+    Fixed:oper - Argument of Fixed type
+
+Returned value:
+
+Absolute value
+
+Example:
+Code
+
+main()
+{      
+    new Fixed: y = -5.3;   
+    //Output: fabs(y)=5300
+    Diagnostics("fabs(y)=%d",fabs(y));
+}
+
+Fixed operators: *,/,>,<,>=,<=,==,!=
+Code
+
+main()
+{
+    new Fixed: x = 4.5;
+    new Fixed: y = -5.3;
+ 
+    //Output: x*y=-23849
+    //       x/y=-848
+    //       x+y=-800
+    //       x-y=9800
+    //       x>y=1
+    //       x<y=0
+    //       x==y=0
+    //       x!y=1
+    Diagnostics("x*y=%d", x*y);
+    Diagnostics("x/y=%d", x/y);
+    Diagnostics("x+y=%d", x+y);
+    Diagnostics("x-y=%d", x-y);
+    Diagnostics("x>y=%d", x>y);
+    Diagnostics("x<y=%d", x<y);
+    Diagnostics("x==y=%d", x==y);
+    Diagnostics("x!y=%d", x!=y);
+}
+
+
+Rational library
+Warning
+	The library is only available on 7x terminals, starting from firmware 44.3, and for 10 with any firmware
+
+Including the library to the code
+Code
+
+#include <rational>
+
+new Rational: x;
+
+Declaration of a variable x of Rational type (default type is Float, if NOFLOAT macro is declared, the default type is Fixed)
+
+    rval - analog of strfloat or strfixed
+    rround is analogous to floatround or fround.
+    rsqroot is analogous to floatsqroot or fsqroot.
+    rpower - analogous to floatpower or fpower
+    rabs - analogous to floatabs or fabs
+
+Rational operators: *,/,>,<,>=,<=,==,!=
+
+
+String library
+Warning
+	The library is only available on 7x terminals, starting from firmware 44.3, and for 10 with any firmware
+
+Including the library to the code
+Code
+
+#include <string>
+
+strlen – finding out the length of the string.
+
+Parameters:
+
+(const string[])
+
+    const string[] - The string which length you want to know.
+
+Returned value:
+
+An integer indicating the length of the string.
+Information 	It is not recommended to use this function to check for an empty string: if the string is not empty, the function will bypass all characters in the string to find the end of string character '\0' and based on its position find out the string length - the longer the string, the more time will be wasted on unnecessary bypassing of all characters.
+
+Example:
+Code
+
+main()
+{
+    new len = strlen("String example");
+    // Вывод: "String length: 13 symbols"
+    Diagnostics("String length: %d symbols", len);
+}
+
+strpack - packing a string.
+
+Parameters:
+
+(dest[], const source[], maxlength=sizeof dest)
+
+    dest[] - Array for writing the packed string.
+    const source[] - The string to be packed (can be already packed - in this case the function will just copy the string).
+    maxlength - Size of dest array (optional parameter).
+
+Returned value:
+
+Length of the packed string. 
+
+strunpack - unpacking the string.
+
+Parameters:
+
+(dest[], const source[], maxlength=sizeof dest)
+
+    dest[] - Array for writing unpacked string.
+    const source[] - The string to unpack (can be already unpacked - in this case the function will just copy the string).
+    maxlength - Size of the dest array (optional parameter).
+
+Returned value:
+
+Length of the unpacked string.
+
+ispacked - checking if the string is packed.
+
+Parameters:
+
+(const string[])
+
+    const string[] - The string to check if it is packed.
+
+Returned value:
+
+true if the string is packed, otherwise false.
+
+Example:
+Code
+
+PrintPackStatus(const name[], const string[])
+{
+    Diagnostics("String %s(%s) %spacked", name, string, ispacked(string) ? "" : "not ");
+}
+ 
+main()
+{
+    new str1[10] = "abcd";
+    new str2[10];
+    new str3[10];
+    // Outputting the information on if strings are packed        
+    PrintPackStatus("str", str1); // "String str1 is packed"
+    strpack(str2, str1);
+    PrintPackStatus("str", str2); // "String str2 is packed"
+    strunpack(str3, str2);
+    PrintPackStatus("str", str3); // "String str3 is not packed"
+}
+
+strcopy - copying a string
+
+Parameters:
+
+(dest[], const string[])
+
+    dest[] - Array for string copying.
+    const string[] - The string whose length you want to know.
+
+Returned value:
+
+An integer indicating the length of the string.
+Information 	It is not recommended to use this function to check for an empty string: if the string is not empty, the function will bypass all characters in the string to find the end of string character '\0' and based on its position find out the string length - the longer the string, the more time will be wasted on unnecessary bypassing of all characters.
+
+Example:
+Code
+
+main()
+{
+    new str1[] = "abcd";
+    new str2[10] = "";
+    strcopy(str2,str1);
+    // Вывод "str2==abcd"
+    Diagnostics("str2==%s", str2);
+}
+
+strcat - Performing concatenation of two strings.
+
+Parameters:
+
+(dest[], const source[], maxlength=sizeof dest)
+
+    dest[] - The string to the end of which the content of source will be added.
+    const source[] - The string, which will be added to dest.
+    maxlength - The size of the array dest (optional parameter).
+
+Returned value:
+
+The number of characters added to the dest string.
+Information 	The dest string retains its original packed/unpackaged form after concatenation. For example, if the string was packed before the function was called, it will remain packed after concatenation.
+
+Example:
+Code
+
+main()
+{
+    new string1[9] = "abcd";
+    new added1 = strcat(string1, "1234");
+    Diagnostics("string1: %s", string1); // "string1: abcd1234"
+    Diagnostics("Added: %d", added1); // "Added: 4"
+ 
+    new string2[7] = "abcd";
+    new added2 = strcat(string2, "1234");
+    Diagnostics("string2: %s", string2); // "string2: abcd12" (last 2 symbols could not fit into array)
+    Diagnostics("Added: %d", added2); // "Added: 2"
+}
+
+strmid - Extracting part of a string.
+
+Parameters:
+
+(dest[], const source[], start, end, maxlength=sizeof dest)
+
+    dest[] - Array for writing characters from string source.
+    const source[] - Array with the string, part of which you want to copy.
+    start - The copying start position (numbering starts from 0).
+    end - Copying end position. Characters from the range start..end-1 are copied.
+    maxlength - Size of the dest array (optional parameter).
+
+Returned value:
+
+The number of characters copied.
+Information	The packed string in the dest array depends on whether the string was packed in source.
+
+Example:
+Code
+
+main()
+{
+    new string[5];
+    new length = strmid(string, "Pro-Pawn.ru", 4, 8);
+    Diagnostics("%s", string); // "Pawn"
+    Diagnostics("Length: %d", length); // "Length: 4"
+}
+
+strins - Inserting a substring into a string.
+
+Parameters:
+
+(string[], const substr[], pos, maxlength=sizeof string)
+
+    string[] - Array for writing characters from substr string.
+    const substr[] - Array with the string to be inserted.
+    pos - The position of the beginning of the insertion.
+    maxlength - The size of the array string (optional parameter).
+
+Returned value:
+
+true if successful, or false if insertion is not possible.
+Information 	String retains its original packed/unpackaged form after inserting a substring. For example, if the string was packed before the function was called, it will remain packed.
+
+Example:
+Code
+
+main()
+{
+    new string[12] = "Pro-.ru";
+    strins(string, "Pawn", 4);
+    Diagnostics("%s", string); // "Pro-Pawn.ru"
+}
+
+strdel - Deleteing part of a string.
+
+Parameters:
+
+(string[], start, end)
+
+    string[] Array with string, from which you want to remove characters.
+    start The starting position of the deletion (numbering starts from 0).
+    end The position at which the deletion ends. Characters from the range start..end-1 are deleted.
+
+Returned value:
+
+true if successful, or false if deletion is not possible (index start is greater than string length or less than 0, or index end is less than start).
+
+Example:
+Code
+
+main()
+{
+   new string[12] = "abcd123ef";
+    strdel(string, 4, 7); // deleting "123" from the string
+    Diagnostics("%s", string); // Output: "abcdef"
+}
+
+strcmp - Comparing two strings.
+
+Parameters:
+
+(const string1[], const string2[], bool:ignorecase=false, length=cellmax)
+
+    const string1[], const string2[] Strings to compare.
+    bool:ignorecase Specifies whether the function should ignore character case (true/false; optional).
+    length Maximum number of characters to compare (optional parameter).
+
+Returned value:
+
+0 if the strings are equal;
+
+1 if at the i-th position characters are different and string1[i] > string2[i];
+
+-1 if at the i-th position characters differ and string1[i] < string2[i].
+
+Example:
+Code
+
+main()
+{
+       new result;
+ 
+    result = strcmp("1234", "1234");
+    Diagnostics("result: %d", result); // "result: 0"
+ 
+    result = strcmp("1234", "5678");
+    Diagnostics("result: %d", result); // "result: -1" ('1' < '5')
+ 
+    result = strcmp("efgh", "abcd");
+    Diagnostics("result: %d", result); // "result: 1" ('e' > 'a')
+ 
+    result = strcmp("abcd", "");
+    Diagnostics("result: %d", result); // "result: 1" 
+ 
+    result = strcmp("abcdefgh", "abcde");
+    Diagnostics("result: %d", result); // "result: 1" 
+}
+
+strfind - Finding the first occurrence of a substring in a string.
+
+Parameters:
+
+(const string[], const sub[], bool:ignorecase=false, pos=0)
+
+    const string[] String to search in.
+    const sub[] Substring which will be searched in string string.
+    bool:ignoreorecase Specifies whether function should ignore case of characters (true/false; optional; by default function is case sensitive).
+    pos The position in string at which the search should start (optional; by default, the search starts at the beginning of the string).
+
+Returned value:
+
+The position of the occurrence of the substring in the string, or -1 if no occurrences are found.
+
+Example:
+Code
+
+main()
+{
+   new result;
+    static const string[] = "abcd1234";
+ 
+    result = strfind(string, "cd");
+    Diagnostics("result: %d", result); // "result: 2"
+ 
+    result = strfind(string, "123");
+    Diagnostics("result: %d", result); // "result: 4"
+ 
+    result = strfind(string, "z");
+    Diagnostics("result: %d", result); // "result: -1" (no "z" in "abcd1234" )
+}
+
+strval - Reading an integer value from a string.
+
+Parameters:
+
+(const string[])
+
+    string[] The array from which the number should be read.
+
+Returned value:
+
+The number read from the string.
+Information 	
+
+The function continues to read a number until it encounters a character outside the '0'...'9' range (e.g., from the string "102a1" the function will return 102). This may be unacceptable in situations where the user is expected to enter a number and non-numeric characters in the entered string are not allowed.
+
+If the function does not find any characters in the string from the range '0'...'9', it will return 0. At that, the function will also return 0 from the string "0" - it has no convenient way to distinguish the string "0" from the string, which does not contain a number.
+
+The function skips extra spaces before the number being read (for example, from the string " 22" the function returns 22).
+
+The number in the string can start with '-' or '+'.
+
+Example:
+Code
+
+main()
+{
+       new value;
+ 
+    value = strval("123");
+    Diagnostics("%d", value); // Output: "123"
+ 
+    value = strval("");
+    Diagnostics("%d", value); // Output: "0"
+ 
+    value = strval("  234");
+    Diagnostics("%d", value); // Output: "234"
+ 
+    value = strval("12 1");
+    Diagnostics("%d", value); // Output: "12"
+ 
+    value = strval("-1");
+    Diagnostics("%d", value); // Output: "-1"
+ 
+    value = strval("+1");
+    Diagnostics("%d", value); // Output: "1"
+}
+
+valstr - Converting an integer value to a string.
+
+Parameters:
+
+(dest[], value, bool:pack=false)
+
+    dest[] Array for string entry.
+    value Value Value for conversion to string.
+    bool:pack Enables/disables string packing (true means writing packed, false means unpacked).
+
+Returned value:
+
+The length of the string stored in the dest array.
+
+Example:
+Code
+
+main()
+{
+    new string[11];
+    new value = Rand(0,100); // Random value 0 to 100.
+    valstr(string, value);
+    Diagnostics("string: %s", string); // Output example: "string: 83"
+}
+
+uudecode - Decoding data from text to binary form (array of bytes).
+
+Parameters:
+
+(dest[], const source[], maxlength=sizeof dest)
+
+    dest[] An array for writing decoded data.
+    const source[] String with decoded data.
+    maxlength Size of array dest in cells (optional parameter).
+
+Returned value:
+
+Size of decoded data (in bytes).
+
+Example:
+Code
+
+main()
+{
+    static const string[] = "0,R(1`'=F542[JIF(_^[=S`
+";
+    new data[4];
+    data[0]= 0xFFFFFFFF;
+    data[1]= 0xFFFFFFFF;
+    data[2]= 0xFFFFFFFF;
+    data[3]= 0xFFFFFFFF;
+    new numbytes = uudecode(data, string);
+    /* Output:
+     *    Size: 16 байт
+     *    data[0]: 112233
+     *    data[1]: 44556677
+     *    data[2]: 8899AABB
+     *    data[3]: CCDDEEFF
+     */
+    Diagnostics("Size: %d байт", numbytes);
+    for (new i = 0; i < sizeof(data); ++i)
+        Diagnostics("data[%d]: %x", i, data[i]);
+}
+
+uuencode - Encoding binary data (array of bytes) into text form using the UUE method. Encoding data to text can be useful for transferring data or storing data in a property with setproperty().
+
+Parameters:
+
+(dest[], const source[], numbytes, maxlength=sizeof dest)
+
+    dest[] An array for writing a string with encoded data. May be the same as the source array if the size allows the string to fit.
+    const source[] The data that will be encoded into text and written to dest.
+    numbytes Size of encoded data in bytes (not cells!)
+    maxlength Size of dest array in cells (optional parameter).
+
+Returned value:
+
+Length of string with encoded data.
+Information 	The '\n' character is added to the end of the encoded data string.
+
+Example:
+Code
+
+main()
+{
+    new data[4];
+    data[0] = 0x00112233;
+    data[1] = 0x44556677;
+    data[2] = 0x8899AABB;
+    data[3] = 0xCCDDEEFF;
+    const numbytes = sizeof(data) * (cellbits / charbits);
+    new string[18];
+    new result = uuencode(string, data, numbytes);     
+    Diagnostics(string); // "0,R(1`'=F542[JIF(_^[=S`"
+    Diagnostics("String length: %d",result); // "String length: 26"
+}
+
+memcpy - Copying data from one array to another.
+
+Parameters:
+
+(dest[], const source[], index=0, numbytes, maxlength=sizeof dest)
+
+    dest[] Array to which the data will be copied.
+    const source[] Array source data to be copied.
+    index The number of bytes (not cells!) in the source array from which the copying will start (optional parameter).
+    numbytes Number of bytes (not cells!) to copy.
+    maxlength The size of the dest array (optional parameter).
+
+Return value:
+
+1 if successful or 0 if incorrect parameters (index or numbytes less than 0, index + numbytes greater than array size maxlen * <cell size>).
+Information 	Problems with the order of bytes in a cell are not taken into account. If the number of bytes in numbytes is not a multiple of the cell size, bytes from the last cell may not be copied correctly (for example, 2, 3 and 4 are copied instead of 0, 1 and 2).
+
+Example:
+Code
+
+main()
+{     
+    static str1[] = "abcd";
+    static str2[sizeof(str1)] = "efgh";
+ 
+    Diagnostics("str1: %s", str1); // Output: "str1: abcd"
+    Diagnostics("str2: %s", str2); // Output: "str2: efgh"
+ 
+    memcpy(str2, str1, _, sizeof(str1) * (cellbits / charbits));
+ 
+    Diagnostics("str1: %s", str1); // Output: "str1: abcd"
+    Diagnostics("str2: %s", str2); // Output: "str2: abcd"
+}
+
+strequal - Compariing of string variables and values.
+
+Parameters:
+
+(const string1[], const string2[], bool:ignorecase=false, length=cellmax)
+
+    const string1[], const string2[] Strings to compare.
+    bool:ignorecase Specifies whether the function should ignore character case (true/false; optional).
+    length Maximum number of characters to compare (optional parameter).
+
+Returned value:
+
+Value other than zero if the strings are equal.
+
+Example:
+Code
+
+main()
+{
+       new result;
+ 
+    result = strequal("1234", "1234");
+    Diagnostics("result: %d", result); // "result: 1"
+ 
+    result = strequal("1234", "5678");
+    Diagnostics("result: %d", result); // "result: 0" 
+}
+
+Functions for converting data in an array to double and float format 
+
+Example: 
+Code
+
+#include <float>
+
+SwapBytes(value{}, size)
+{
+    new temp;
+    for(new i = 0; i < size / 2; i++)
+    {
+        temp = value{i};
+        value{i} = value{size - 1 - i};
+        value{size - 1 - i} = temp;
+    }
+}
+
+main()
+{
+    new value{4} 
+    while(1)
+    {
+        // for checking, the value from the device is 0xCDCC2C41
+        // value = { 0x41, 0x2C, 0xCC, 0xCD }
+        new size = TagProtoRead(10096, value, 4)
+        
+        if (size != 4)
+            Diagnostics("Error") 
+        else
+        {
+            SwapBytes(value, size)
+            Diagnostics("result: %f", Float:value)
+        } 
+
+        Delay(1000)
+    }
+}
+
+Example:
+Code
+
+#include <float>
+
+SwapBytes(value{}, size)
+{
+    new temp;
+    for(new i = 0; i < size / 2; i++)
+    {
+        temp = value{i};
+        value{i} = value{size - 1 - i};
+        value{size - 1 - i} = temp;
+    }
+}
+
+Float:DoubleToFloat(value{}, size = 8)
+{
+    // In double:
+    // bits 0-51: mantissa (52 bits)
+    // bits 52-62: exponent (11 bits)
+    // bit 63: sign (1 bit)
+    
+    // In float:
+    // bits 0-22: mantissa (23 bits)
+    // bits 23-30: exponent (8 bits)
+    // bit 31: sign (1 bit)
+    
+    new sign = value{7} & 0x80;  // We get the sign from the most significant byte
+    
+    // We get the exponent (11 bits in double)
+    new exponent = ((value{7} & 0x7F) << 4) | ((value{6} & 0xF0) >> 4);
+    
+    // Adjusting the exponent bias (1023 for double -> 127 for float)
+    exponent = exponent - 1023 + 127;
+
+      
+    // We assemble the mantissa from the following 6 bytes (we take the higher bits, since the lower ones are lost)
+    new mantissa = ((value{6} & 0x0F) << 19) | 
+                  (value{5} << 11) |
+                  (value{4} << 3) |
+                  ((value{3} & 0xE0) >> 5);
+    
+    // Collecting float
+    new result = (sign << 24) |            // Sign
+                ((exponent & 0xFF) << 23) | // Exponential 
+                (mantissa & 0x7FFFFF);      // Mantissa
+    
+    return Float:result;
+}
+
+
+main()
+{
+    new value{8} 
+    
+    while(1)
+    {
+        // for verification, value from the device 0x0000000000188840
+        // value = { 0x40, 0x88, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00 }
+
+        new size = TagProtoRead(10096, value, 4)
+        
+        if (size != 8)
+            Diagnostics("Error") 
+        else
+        {
+            SwapBytes(value, size)
+            Diagnostics("result: %f", DoubleToFloat(value))
+        } 
+
+        Delay(1000)
+    }
+}
+
+See also:
+
+    Easy Logic opportunities
+    Processing CAN messages in Easy Logic
+    Easy Logic Dictionary
+    Easy Logic Creators video course
+    Visual interface to work with algorithms
+    Easy Logic algorithm and script templates
+
+

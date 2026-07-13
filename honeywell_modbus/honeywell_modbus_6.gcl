@@ -1,0 +1,105 @@
+// 32-bit Modbus Tags
+const MODBUS_0 = 0xB0
+const MODBUS_1 = 0xB1
+const MODBUS_2 = 0xB2
+const MODBUS_3 = 0xB3
+const MODBUS_4 = 0xB4
+const MODBUS_5 = 0xB5
+const MODBUS_6 = 0xB6
+const MODBUS_7 = 0xB7
+const MODBUS_8 = 0xB8
+const MODBUS_9 = 0xB9
+const MODBUS_10 = 0xBA
+const MODBUS_11 = 0xBB
+const MODBUS_12 = 0xBC
+const MODBUS_13 = 0xBD
+const MODBUS_14 = 0xBE
+const MODBUS_15 = 0xBF
+const MODBUS_16 = 0xC0
+const MODBUS_17 = 0xC1
+const MODBUS_18 = 0xC2
+const MODBUS_19 = 0xC3
+const MODBUS_20 = 0xC4
+const MODBUS_21 = 0xC5
+const MODBUS_22 = 0xC6
+const MODBUS_23 = 0xC7
+const MODBUS_24 = 0xC8
+const MODBUS_25 = 0xC9
+const MODBUS_26 = 0xCA
+const MODBUS_27 = 0xCB
+const MODBUS_28 = 0xCC
+const MODBUS_29 = 0xCD
+const MODBUS_30 = 0xCE
+const MODBUS_31 = 0xCF
+const MODBUS_32 = 0xD0
+const MODBUS_33 = 0xD1
+const MODBUS_34 = 0xD2
+const MODBUS_35 = 0xD3
+const MODBUS_36 = 0xD4
+const MODBUS_37 = 0xD5
+const MODBUS_38 = 0xD6
+const MODBUS_39 = 0xD7
+const MODBUS_40 = 0xD8
+const MODBUS_41 = 0xD9
+const MODBUS_42 = 0xDA
+const MODBUS_43 = 0xDB
+const MODBUS_44 = 0xDC
+const MODBUS_45 = 0xDD
+const MODBUS_46 = 0xDE
+const MODBUS_47 = 0xDF
+const MODBUS_48 = 0xE0
+const MODBUS_49 = 0xE1
+const MODBUS_50 = 0xE2
+const MODBUS_51 = 0xE3
+const MODBUS_52 = 0xE4
+const MODBUS_53 = 0xE5
+const MODBUS_54 = 0xE6
+const MODBUS_55 = 0xE7
+const MODBUS_56 = 0xE8
+const MODBUS_57 = 0xE9
+const MODBUS_58 = 0xEA
+const MODBUS_59 = 0xEB
+const MODBUS_60 = 0xEC
+const MODBUS_61 = 0xED
+const MODBUS_62 = 0xEE
+const MODBUS_63 = 0xEF
+
+new MODBUS_TAGS{} = {
+  MODBUS_0, MODBUS_1, MODBUS_2, MODBUS_3, MODBUS_4, MODBUS_5, MODBUS_6, MODBUS_7,
+  MODBUS_8, MODBUS_9, MODBUS_10, MODBUS_11, MODBUS_12, MODBUS_13, MODBUS_14, MODBUS_15,
+  MODBUS_16, MODBUS_17, MODBUS_18, MODBUS_19, MODBUS_20, MODBUS_21, MODBUS_22, MODBUS_23,
+  MODBUS_24, MODBUS_25, MODBUS_26, MODBUS_27, MODBUS_28, MODBUS_29, MODBUS_30, MODBUS_31,
+  MODBUS_32, MODBUS_33, MODBUS_34, MODBUS_35, MODBUS_36, MODBUS_37, MODBUS_38, MODBUS_39,
+  MODBUS_40, MODBUS_41, MODBUS_42, MODBUS_43, MODBUS_44, MODBUS_45, MODBUS_46, MODBUS_47,
+  MODBUS_48, MODBUS_49, MODBUS_50, MODBUS_51, MODBUS_52, MODBUS_53, MODBUS_54, MODBUS_55,
+  MODBUS_56, MODBUS_57, MODBUS_58, MODBUS_59, MODBUS_60, MODBUS_61, MODBUS_62, MODBUS_63
+}
+
+new num_tanks = 20
+// Por ejemplo, 3 variables por tanque
+new num_vars = 3
+
+main() {
+  // Inicialización de tags (ejemplo, debes asignar los valores reales)
+  // Número real de tags MODBUS disponibles
+  new i = 0
+  new value = 0
+
+  // Por ejemplo, 20*3=60
+  new num_valores = num_tanks * num_vars
+
+  TagWriteBegin()
+
+  for(i = 0; i < num_valores; i++) {
+    value = MODBUS_TAGS{i} + 10000
+    // Si no hay espacio suficiente en CAN16BIT, usa MODBUS (1 tag)
+    Diagnostics("index=%d value=%d", i, value)
+    TagWriteValue(MODBUS_TAGS{i}, value)
+    Delay(100)
+  }
+  
+  TagWriteEnd()
+  SavePoint()
+  Delay(3000)
+
+}

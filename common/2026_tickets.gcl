@@ -1,0 +1,51 @@
+main() {
+    new host[] = "galileosky.ats.layrz.dev"
+    new port = 20505
+    new timeout = 15000 
+    
+    new bSent = 0
+    new bRcvd = 0
+    new response{2048}
+    
+    // Declaramos el array de bytes para el IMEI
+    new imei{16}
+    // Sintaxis correcta: GetIMEI(buffer, tamaño)
+    GetIMEI(imei, 16) 
+    
+    Diagnostics("==== CONEXION A LAYRZ (TCP) ====")
+    Diagnostics("IMEI detectado: %s", imei)
+
+    // 1. Abrir socket
+    new res = SocketOpen(host, port, timeout)
+    
+    if (res == 0) {
+        Diagnostics("¡Socket abierto! Enviando identificador...")
+        
+        // 2. Enviar el IMEI
+        // Se envían los 15 caracteres del IMEI
+        res = SocketSend(imei, 15, bSent, 5000)
+        Diagnostics("SocketSend = %d", res)
+        Diagnostics("     bSent = %d", bSent)
+        
+        if (bSent > 0) {
+            Diagnostics("Enviados %d bytes. Esperando respuesta...", bSent)
+            
+            // 3. Recibir respuesta del servidor
+            SocketRecv(response, 2048, bRcvd, 10000)
+            
+            if (bRcvd > 0) {
+                Diagnostics("Respuesta de Layrz: %s", response)
+            } else {
+                Diagnostics("Sin respuesta (Timeout de lectura).")
+            }
+        }
+        
+        // 4. Cerrar el socket
+        SocketClose()
+        Diagnostics("Socket cerrado.")
+        
+    } else {
+        // Recordatorio: Si ves error 1, el WiFi sigue con RSSI -100
+        Diagnostics("Fallo SocketOpen. Error: %d", res)
+    }
+}

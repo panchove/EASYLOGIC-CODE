@@ -1,0 +1,169 @@
+// =========================================================
+//                  CONFIGURACIÓN DE CONSTANTES
+// =========================================================
+const SERIAL_PORT_INDEX = 0     // RS-232 (Ajustar si es necesario)
+const BAUD_RATE         = 19200   
+const PARITY            = 1     // ODD Parity
+const STOP_BITS         = 0     
+
+const CIU_PLUS_ADDR         = 41    // Dirección decimal del CIU Plus
+const FRAME_LENGTH          = 8     // Longitud de la trama de solicitud (8 bytes)
+const RESPONSE_DATA_LENGTH  = 200    // 100 registros * 2 bytes/registro = 200 bytes de datos
+const EXPECTED_RESPONSE     = 205    // 3 (Header) + 200 (Data) + 2 (CRC) = 205 bytes
+
+// Buffer de comunicación
+const BUF_SIZE = 256
+new rx_buf{BUF_SIZE} 
+new tx_buf{BUF_SIZE} // Definimos grande por si se necesita, aunque solo usaremos 8 bytes.
+
+
+// =========================================================
+//          LISTA DE COMANDOS
+// =========================================================
+// Convertimos los comandos en un array de bytes de 8 posiciones (0-7).
+// Usamos el ID del tanque para referenciar cada trama (0-15).
+// [Addr 0] [Func 1] [Dir 2] [Dir 3] [Cant 4] [Cant 5] [CRC 6] [CRC 7]
+new const COMMANDS_HEX[16][8] = [
+    // T1: Dirección 00 00
+    {0x29, 0x03, 0x00, 0x00, 0x00, 0x64, 0x42, 0x09}, 
+    // T2: Dirección 00 7D (125)
+    {0x29, 0x03, 0x00, 0x7D, 0x00, 0x64, 0xD2, 0x11}, 
+    // T3: Dirección 00 FA (250)
+    {0x29, 0x03, 0x00, 0xFA, 0x00, 0x64, 0x62, 0x38}, 
+    // T4: Dirección 01 77 (375)
+    {0x29, 0x03, 0x01, 0x77, 0x00, 0x64, 0xF3, 0xEF}, 
+    // T5: Dirección 01 F4 (500)
+    {0x29, 0x03, 0x01, 0xF4, 0x00, 0x64, 0x02, 0x07}, 
+    // T6: Dirección 02 71 (625)
+    {0x29, 0x03, 0x02, 0x71, 0x00, 0x64, 0x13, 0xAA}, 
+    // T7: Dirección 02 EE (750)
+    {0x29, 0x03, 0x02, 0xEE, 0x00, 0x64, 0x23, 0x84}, 
+    // T8: Dirección 03 6B (875)
+    {0x29, 0x03, 0x03, 0x6B, 0x00, 0x64, 0x33, 0x91}, 
+    // T9: Dirección 03 E8 (1000)
+    {0x29, 0x03, 0x03, 0xE8, 0x00, 0x64, 0xC2, 0x79}, 
+    // T10: Dirección 04 65 (1125)
+    {0x29, 0x03, 0x04, 0x65, 0x00, 0x64, 0x53, 0x26}, 
+    // T11: Dirección 04 E2 (1250)
+    {0x29, 0x03, 0x04, 0xE2, 0x00, 0x64, 0xE3, 0x0F}, 
+    // T12: Dirección 05 5F (1375)
+    {0x29, 0x03, 0x05, 0x5F, 0x00, 0x64, 0x72, 0xD7}, 
+    // T13: Dirección 05 DC (1500)
+    {0x29, 0x03, 0x05, 0xDC, 0x00, 0x64, 0x83, 0x3F}, 
+    // T14: Dirección 06 59 (1625)
+    {0x29, 0x03, 0x06, 0x59, 0x00, 0x64, 0x92, 0x92}, 
+    // T15: Dirección 06 D6 (1750)
+    {0x29, 0x03, 0x06, 0xD6, 0x00, 0x64, 0xA3, 0x79}, 
+    // T16: Dirección 07 53 (1875)
+    {0x29, 0x03, 0x07, 0x53, 0x00, 0x64, 0xB3, 0x6C}
+];
+
+// =========================================================
+//          FUNCIÓN DE ENVÍO
+// =========================================================
+
+// Función para enviar una trama Modbus fija y verificar la respuesta
+// Retorna 1 si el CRC es exitoso, 0 si hay fallo o timeout
+send_fixed_command(trama_index)
+{
+    new i = 0 
+    new temp_byte = 0
+    new bytes_read = 0
+    new modbus_crc_calc = 0
+    new modbus_crc_read = 0
+
+    Diagnostics("--- Enviando Trama #%d (Dir: %d) ---", trama_index + 1, COMMANDS_HEX[trama_index][3])
+
+    // --- 1. Copiar Trama Fija al Buffer de Transmisión ---
+    for(i = 0; i < FRAME_LENGTH; i++)
+    {
+        tx_buf{i} = COMMANDS_HEX[trama_index]{i}
+    }
+
+    Diagnostics("Trama preparada para envío: %x %x %x %x %x %x %x %x", tx_buf{0}, tx_buf{1}, tx_buf{2}, tx_buf{3}, tx_buf{4}, tx_buf{5}, tx_buf{6}, tx_buf{7})
+    
+    Delay(25)
+    // --- 2. ENVIAR SOLICITUD ---
+    PortWrite(SERIAL_PORT_INDEX, tx_buf, FRAME_LENGTH) 
+
+    // 🛑 CRÍTICO: Esperar el Turnaround Delay (20ms del CIU Plus + margen)
+    Delay(25) 
+    
+    // --- 3. LEER RESPUESTA ---
+    // Intentar leer la longitud de respuesta esperada (205 bytes)
+    for(i=0; i < EXPECTED_RESPONSE; i++)
+    {
+        // Usamos un timeout rápido (50ms) por byte
+        if (PortRead(SERIAL_PORT_INDEX, temp_byte, 5000)) 
+        {
+            rx_buf{bytes_read} = temp_byte
+            bytes_read++
+        }
+        else
+        {
+            Diagnostics("ERROR: Timeout en byte %d. Solo %d bytes leídos.", bytes_read + 1, bytes_read)
+            return 0 
+        }
+    }
+    
+    // --- 4. VALIDAR LONGITUD ---
+    if (bytes_read != EXPECTED_RESPONSE)
+    {
+        // Esto solo debería ocurrir si el CIU Plus responde con una excepción (3 bytes + CRC)
+        Diagnostics("FALLO: Longitud de respuesta incorrecta. Recibidos: %d bytes.", bytes_read)
+        return 0
+    }
+
+    // --- 5. VALIDAR CRC ---
+    modbus_crc_calc = CRC16(rx_buf, bytes_read - 2) // CRC sobre todos menos los últimos 2
+    modbus_crc_read = rx_buf{bytes_read - 2} | (rx_buf{bytes_read - 1} << 8)
+
+    if (modbus_crc_calc == modbus_crc_read)
+    {
+        Diagnostics("EXITO: Trama #%d (Dir %d) leída. Longitud: %d bytes.", trama_index + 1, COMMANDS_HEX[trama_index][3], bytes_read)
+        return 1
+    }
+    else
+    {
+        Diagnostics("FALLO CRC: Trama #%d (Dir %d). Calc: 0x%X, Rx: 0x%X", trama_index + 1, COMMANDS_HEX[trama_index][3], modbus_crc_calc, modbus_crc_read)
+        return 0
+    }
+}
+
+// =========================================================
+//          PUNTO DE ENTRADA MAIN
+// =========================================================
+main()
+{
+    new res_init
+    new total_frames = 16
+    new successful_frames = 0
+    new i = 0
+    
+    // 1. Inicializar Puerto Serial
+    res_init = PortInit(SERIAL_PORT_INDEX, BAUD_RATE, BUF_SIZE, STOP_BITS, PARITY)
+    
+    if (res_init != 1)
+    {
+        Diagnostics("FATAL: Fallo al inicializar el puerto serial.")
+        return
+    }
+    Diagnostics("INFO: Puerto serial inicializado. Baudrate: %d, Parity: ODD", BAUD_RATE)
+
+    // 2. Ejecutar la secuencia de comandos
+    Diagnostics("--- INICIANDO BARRIDO DE 16 TANQUES ---")
+    for (i = 0; i < total_frames; i++)
+    {
+        if (send_fixed_command(i))
+        {
+            successful_frames++
+        }
+        // Pequeño delay entre peticiones para permitir que el CIU Plus limpie la transacción
+        Delay(50) 
+    }
+
+    // 3. Resumen
+    Diagnostics("=== RESUMEN DE LA PRUEBA ===")
+    Diagnostics("Tramas Exitosas (CRC OK): %d de %d", successful_frames, total_frames)
+    Diagnostics("============================")
+}

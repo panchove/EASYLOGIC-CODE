@@ -1,0 +1,560 @@
+//Sondas  de Prueba
+//===================
+//READ 4,  58653, 58654,58655, 58656, 58657
+
+//Definiciones varias
+//===================
+const EOL                    = '\0'
+const CR                     = '\r'
+const LF                     = '\n'
+
+const PORT_RS485             = 2
+const PORT_BAUDS             = 9600
+const PORT_READ_TIMEOUT      = 3000
+const PORT_BUFFER_SIZE       = 256
+
+const MAX_LEN_LINE           = 64
+const MAX_TOKENS             = 6
+const MAX_VARS               = 5
+const MAX_VAR_SIZE           = 4
+const CMD_TAG_USER_ARRAY     = 0x6A
+const DATA_UNIVERSAL_STRUC   = 0x7F
+
+const DATA_US_NUMBERS        = 0x01
+const DATA_US_STRING         = 0x00
+
+const DATA_US_SIZE_0         = 0x00
+const DATA_US_SIZE_1         = 0x01
+const DATA_US_SIZE_2         = 0x02
+const DATA_US_SIZE_4         = 0x04
+const DATA_US_SIZE_8         = 0x08
+
+const MAX_PROBES_PER_GROUP   = 1
+const MAX_PROBES             = 1
+
+// strncopy(src, dest, dest_size) -> void
+str_ncopy(const src{}, dest{}, dest_size)
+{
+    new i = 0
+    while (src{i} != EOL && i < dest_size - 1)
+    {
+        dest{i} = src{i}
+        i++
+    }
+    dest[i] = EOL
+}
+
+// Devuelve la longitud de la cadena
+str_len(const buffer{}) {
+    new i = 0
+    while (buffer{i} != EOL) { i++ }
+    return i
+}
+
+// str_concat(str1, str2, result) -> int
+str_concat(const str1{}, const str2{}, result{}) {
+    new i = 0, j = 0
+
+    // Copia la primera cadena
+    // en el resultado
+    while (str1{i} != EOL)
+    {
+        result{i} = str1{i}
+        i++
+    }
+    // Concatena la segunda cadena
+    // al final del resultado
+    while (str2{j} != EOL)
+    {
+        result{i} = str2{j}
+        i++
+        j++
+    }
+    // Agrega el caracter nulo
+    // al final del resultado
+    result{i} = EOL
+    return str_len(result)
+}
+
+// Convierte entero a cadena
+itoa(value, buffer{}) {
+    new i = 0
+    new isNegative = 0
+    new temp[MAX_LEN_LINE]
+
+    if (value < 0)
+    {
+        isNegative = 1
+        value = -1 * value
+    }
+
+    do
+    {
+        temp{i++} = (value % 10) + '0'
+        value /= 10
+    } while (value > 0)
+
+    new j = 0 // Initialize j here
+
+    if (isNegative)
+        buffer{j++} = '-'
+
+    for (; j < i + isNegative; j++)
+        buffer{j} = temp{i - 1 - (j - isNegative)}
+
+    buffer{j} = EOL
+}
+
+// strninit(charArray{}, size, initialValue) -> void
+str_ninit(charArray{}, size, initialValue) {
+    for (new i = 0; i < size; i++)
+        charArray{i} = initialValue
+}
+
+//PortOpen(com_serial, num_bauds, buffer_size) -> bOK
+PortOpen(com_serial, num_bauds, buffer_size) {
+    new bOK = PortInit(com_serial, num_bauds,  buffer_size)
+    if (!bOK) //Fail
+    {
+        Diagnostics( "ERROR => Se encontro un problema al inicializar el puerto serial -> %d", com_serial )
+    } else {
+        Diagnostics( "Se ha inicializado el puerto serial-> %d correctamente", com_serial)
+    }
+    return bOK
+}
+
+main()
+{
+    Delay(3000)
+
+    Diagnostics("Valores de las sondas pasado por comando READ")
+    Diagnostics("=============================================")
+    Diagnostics("NUM_SONDAS => %d", GetVar(MAX_SONDAS)) // MAX_SONDAS no está definida como variable global en tu READ
+    Diagnostics("    SONDA_1 => %d", GetVar(SONDA_1)) // Estas variables SONDA_X deben ser declaradas en el READ para GetVar
+    Diagnostics("    SONDA_2 => %d", GetVar(SONDA_2))
+    Diagnostics("    SONDA_3 => %d", GetVar(SONDA_3))
+    Diagnostics("    SONDA_4 => %d", GetVar(SONDA_4))
+
+    Diagnostics("Valores de las sondas luego de inicializadas")
+    Diagnostics("============================================")
+    Diagnostics("num_sondas => %d", GetVar(num_sondas))
+    Diagnostics("    sonda1 => %d", GetVar(sonda1))
+    Diagnostics("    sonda2 => %d", GetVar(sonda2))
+    Diagnostics("    sonda3 => %d", GetVar(sonda3))
+    Diagnostics("    sonda4 => %d", GetVar(sonda4))
+
+    new max_sondas = GetVar(num_sondas)
+    new sondas[MAX_PROBES][MAX_LEN_LINE]
+    new tags[MAX_PROBES][MAX_LEN_LINE] // Esta variable 'tags' no se está usando actualmente.
+    new resultados_sondas[MAX_PROBES][MAX_LEN_LINE] // Para almacenar las respuestas
+
+    if(MAX_PROBES == max_sondas) {
+        LoadSondas(sondas, max_sondas)
+        DebugSondas(sondas, max_sondas)
+        if ( PortOpen(PORT_RS485, PORT_BAUDS, PORT_BUFFER_SIZE) ) {
+            Diagnostics("Puerto %d abierto", PORT_RS485) // Agregado el parámetro para %d
+            // Aquí es donde enviaremos los comandos y mostraremos la respuesta
+            ReadSondas(sondas, max_sondas, resultados_sondas)
+            Diagnostics("Respuestas de las sondas:")
+            for (new i = 0; i < max_sondas; i++) {
+                if (str_len(resultados_sondas[i]) > 0) {
+                    Diagnostics("Sonda %d respuesta: %s", i + 1, resultados_sondas[i])
+                } else {
+                    Diagnostics("Sonda %d no respondió o no se cargó.", i + 1)
+                }
+            }
+        }
+    }
+    else {
+        Diagnostics("Verifique que el valor de MAX_PROBES en el codigo C sea igual a la variable GLOBAL: num_sondas")
+    }
+}
+
+//Cargamos las sondas MAX_SONDAS debe ser igual num_sondas
+LoadSondas(sondas[][], const max_sondas) {
+
+    new str_sonda[MAX_LEN_LINE]
+    new cat_sonda[MAX_LEN_LINE]
+
+    new sonda_serial = 0
+    for(new i = 0; i < max_sondas; i++)
+    {
+        switch(i+1)
+        {
+            case 1:
+                sonda_serial = GetVar(sonda1)
+                break // Agregado break
+            case 2:
+                sonda_serial = GetVar(sonda2)
+                break // Agregado break
+            case 3:
+                sonda_serial = GetVar(sonda3)
+                break // Agregado break
+            case 4:
+                sonda_serial = GetVar(sonda4)
+                break // Agregado break
+            default:
+                sonda_serial = 0
+                break // Agregado break
+        }
+
+        str_ninit(str_sonda, MAX_LEN_LINE, EOL) // Corregido el tamaño a MAX_LEN_LINE
+        str_ninit(cat_sonda, MAX_LEN_LINE, EOL) // Corregido el tamaño a MAX_LEN_LINE
+        itoa(sonda_serial, str_sonda)
+        str_concat("M", str_sonda, cat_sonda)
+        str_concat(cat_sonda, "\r", str_sonda) // Asumiendo que "\r" es el terminador de comando para la sonda
+        if (sonda_serial!=0)
+            str_ncopy(str_sonda, sondas[i], MAX_LEN_LINE) // Corregido el tamaño a MAX_LEN_LINE
+    }
+}
+
+// Despliega el contenido de sondas
+DebugSondas(const sondas[][], const max_sondas) {
+    new str_len_sonda = 0
+    for(new i = 0; i < max_sondas; i++)
+    {
+        str_len_sonda = str_len(sondas[i])
+        if (str_len_sonda > 0)
+            Diagnostics("Valor de sonda[%d] es => %s, longitud string = %d", i, sondas[i], str_len_sonda)
+    }
+}
+
+//Envia el comando y espera la respuesta de cada una de las sondas
+ReadSondas(const sondas[][], const max_sondas, results[][]) {
+    new str_len_sonda = 0
+    new response[MAX_LEN_LINE]
+
+    for(new i = 0; i < max_sondas; i++) {
+        str_len_sonda = str_len(sondas[i])
+        if (str_len_sonda > 0) {
+            str_ninit(response, MAX_LEN_LINE, EOL) // Inicializar para cada lectura
+            Diagnostics("Enviando comando a sonda %d: %s", i + 1, sondas[i])
+            if (RequestCommand(PORT_RS485, PORT_READ_TIMEOUT, sondas[i], response)) {
+                str_ncopy(response, results[i], MAX_LEN_LINE) // Copiar la respuesta al array de resultados
+                Diagnostics("Respuesta recibida para sonda %d: %s", i + 1, results[i])
+            } else {
+                Diagnostics("Fallo al obtener respuesta de sonda %d.", i + 1)
+            }
+        }
+    }
+}
+
+// Genera el campo Descriptor (1 byte)
+MakeDescriptorField(numbers, count, size) {
+    if (numbers)
+    {
+        if (count < 1) count = 1
+        if (count > 8) count = 8
+        if (size == 3) size = 4
+        if (size > 4) size = 8
+
+    }
+    else
+    {
+        if (count < 0) count = 0
+        if (count > 127) count = 127
+    }
+    return ((numbers == 0) << 7) + (numbers ? ((count - 1) << 4) + size : count)
+}
+
+//RequestCommand(com_serial, com_read_timeout, comando_sonda{}, response{}) -> bOK
+RequestCommand(com_serial, com_read_timeout, comando_sonda{}, response{}){
+
+    //Se envia comando a la sonda
+    //===========================
+    new size = str_len(comando_sonda)
+    new bOK = PortWrite(com_serial , comando_sonda ,  size) // Usa tu función PortWrite de envoltura
+    if(!bOK) //Fail
+    {
+        // La línea `str_substr(comando_sonda, pos)` es incorrecta aquí.
+        Diagnostics("ERROR => La sonda con comando '%s' no pudo recibir el comando.",  comando_sonda)
+        return bOK
+    }
+    //Obtenemos la respuesta de la sonda
+    //==================================
+    // new result[MAX_LEN_LINE] // Esta variable no se usa, la respuesta se espera en 'response'
+    // ResponseSonda(command, com_read_timeout, response) // 'command' no está definido aquí
+    new read_count = 0 // Necesitamos un contador para la función ResponseSonda
+    bOK = ResponseSonda(com_serial, com_read_timeout, response, read_count) // Pasa 'com_serial' como port_sonda y el contador
+
+    if (bOK) {
+        // str_substr(response, 1, size-1, result) // No es necesario si la respuesta completa ya está en 'response'
+        Diagnostics("Response => %s => Len %d", response, str_len(response)) // Imprime la respuesta completa
+    } else {
+        Diagnostics("ERROR => No se recibió respuesta de la sonda con comando '%s' dentro del timeout.", comando_sonda)
+    }
+    return bOK
+}
+
+// ResponseSonda(in port_sonda, in timeout, out response, out count) -> bOK
+// ==========================================================================
+ResponseSonda( port_sonda, timeout, response{}, count )
+{
+    new value = 0
+    count = 0 // Inicializar el contador para la longitud de la respuesta
+    new start_time = GetTickCount() // Para el timeout
+
+    while(GetTickCount() - start_time < timeout) // Bucle mientras no se exceda el timeout
+    {
+        if (PortReadByte(port_sonda, value)) // Asumo PortReadByte como la función nativa para leer un byte
+        {
+            //Diagnostics( "Read Value => %d", value) // Puedes descomentar para depurar byte a byte
+            //Ignoramos CRLF
+            //==============
+            if (!(value == CR || value == LF))
+            {
+                response{count} = value
+                count++
+                if (count >= MAX_LEN_LINE - 1) break; // Evitar desbordamiento del buffer
+            }
+        }
+        Delay(10) // Pequeña demora para no saturar el CPU en el bucle de lectura
+    }
+    response{count} = EOL // Termina la cadena
+    return count > 0 // Retorna true si se leyó algo
+}
+
+//GetVersionProtocol(str{}) -> 1 or 2
+GetVersionProtocol(str{}) {
+    new protocol = 2
+    //Define cual es el protocolo a usar
+    // str_search() // Esta llamada está vacía y es incorrecta
+    if (str_search(str, "N0") > 0) {
+        protocol = 1
+    }
+    Diagnostics("Detectado Protocolo VERSION = %d", protocol)
+    return protocol
+}
+
+
+// Asumo que estas son las funciones nativas de EasyLogic para leer/escribir bytes/cadenas
+// Los nombres reales pueden variar (e.g., PortReadByte, PortReadBuffer, PortWriteByte, PortWriteBuffer)
+// Es crucial que uses los nombres exactos de las funciones del SDK de Galileosky.
+
+// Wrapper para PortRead de un solo byte
+// PortRead(com_serial, value, timeout) -> bOK
+PortReadByte(com_serial, value) { // Timeout se manejará en ResponseSonda
+    // Aquí deberías llamar a la función nativa de EasyLogic para leer un byte.
+    // Por ejemplo: return PortRead(com_serial, value, 1); (si PortRead nativo lee N bytes con timeout)
+    // O si solo lee un byte sin bloqueo: return PortReadByte(com_serial, value);
+    // Para este ejemplo, asumo que PortRead es una función que lee UN BYTE.
+    // Si la función nativa es diferente, ajústala aquí.
+    new bOK = PortRead(com_serial, value, 1); // Asumo que 1 es para leer un byte y se bloquea un tiempo mínimo
+    if (!bOK) {
+        // Diagnostics("ERROR => No se pudo leer del puerto serial -> %d", com_serial); // Demasiado ruido si falla por no haber datos
+    }
+    return bOK;
+}
+
+// Wrapper para PortWrite de una cadena/buffer
+// PortWrite(com_serial , comando_sonda{} , size) -> bOK
+PortWrite(com_serial , comando_sonda{} , size) {
+    // Aquí deberías llamar a la función nativa de EasyLogic para escribir un buffer.
+    // Por ejemplo: return PortWrite(com_serial, comando_sonda, size);
+    new bOK = PortWrite(com_serial , comando_sonda , size); // Esta es la llamada a la función nativa
+    if (!bOK) //Fail
+    {
+        Diagnostics( "ERROR => No se pudo escribir en el puerto serial -> %d", com_serial);
+    } else {
+        Diagnostics( "Se ha escrito en el puerto serial-> %d correctamente", com_serial);
+    }
+    return bOK;
+}
+// *************************
+// *************************
+
+// atof(buffer) -> int
+atof(const buffer{}) {
+
+    new sign = '+'
+    new num = 0
+    new n = str_len(buffer)
+
+    for(new i = 0; i < n; i++)
+    {
+        if( ( buffer{i} == '+' ) || ( buffer{i} == '-' ) )
+        {
+            sign = buffer{i}
+            i++
+        }
+        if( buffer{i} == '.')
+        {/*se ignora*/}
+        else if (buffer{i} >= '0' && buffer{i} <= '9')
+        {
+            num = num * 10 + ( buffer{i} - '0' )
+        }
+    }
+    if(sign=='-')
+        num = -1 * num
+    return num
+}
+
+// atoi(buffer) -> int
+atoi(buffer{}) {
+    new sign = '+'
+    new num = 0
+    new i = 0
+    new n = str_len(buffer)
+
+    while (i < n && (buffer{i} == ' ' || buffer{i} == '\t')) { i++ }
+
+    if (i < n && (buffer{i} == '+' || buffer{i} == '-'))
+    {
+        sign = buffer{i}
+        i++
+    }
+
+    while (i < n)
+    {
+        if (buffer{i} >= '0' && buffer{i} <= '9')
+        {
+            // Estas comprobaciones MAX_INT/MIN_INT no están definidas en C-Like de EasyLogic,
+            // pero se mantienen por si se implementaran límites de enteros.
+            // if (num > (MAX_INT / 10) || (num == (MAX_INT / 10) && (buffer{i} - '0') > (MAX_INT % 10)))
+            //    return (sign == '-') ? MIN_INT : MAX_INT
+            num = num * 10 + (buffer{i} - '0')
+            i++
+        } else {
+            break
+        }
+    }
+    if (sign == '-')
+        return -1 * num
+    else
+        return num
+}
+
+// Convierte a Little-Endian
+convert_le(value) {
+    return  (value & 0xFF) << 24 |
+            (value & 0xFF00) << 8 |
+            (value & 0xFF0000) >> 8 |
+            (value & 0xFF000000) >> 24
+}
+
+// strncmp(str1{}, str2{}, size) -> int
+str_ncmp(const str1{}, const str2{}, size) {
+    new i = 0;
+    while (i < size)
+    {
+        new char1 = str1{i}
+        new char2 = str2{i}
+
+        if (char1 != char2)
+            return char1 - char2
+
+        if (char1 == EOL)
+            return 0
+
+        i++
+    }
+    return 0
+}
+
+// Parser(buffer, cut_in, token )
+str_parser(buffer{}, cut_in, token{}) {
+    new pos = 0;
+    while (buffer{pos} != EOL)
+    {
+        if (buffer{pos} == cut_in)
+            break
+        token{pos} = buffer{pos}
+        pos++
+    }
+    token{pos} = EOL
+
+    new new_pos = str_poschar(buffer, cut_in)
+    if (new_pos > 0)
+    {
+        new_pos++
+        new old_pos = 0;
+        while (buffer{new_pos} != EOL)
+        {
+            buffer{old_pos} = buffer{new_pos}
+            old_pos++
+            new_pos++
+        }
+        buffer{old_pos} = EOL
+    }
+    else
+    {
+        if (buffer{0} != EOL)
+        {
+            new i = 0;
+            while (buffer{i} != EOL)
+            {
+                token{i} = buffer{i}
+                i++
+            }
+            token{i} = EOL
+            buffer{0} = EOL
+        }
+    }
+}
+
+// strposchar(in buffer, int value) -> pos
+str_poschar(const buffer{}, cut_in) {
+    for (new i = 0; buffer{i} != EOL; i++) {
+        if (buffer{i} == cut_in)
+            return i
+    }
+    return 0;
+}
+
+// Remueve los caracteres de la cadena
+str_remchar(const str{}, const charsToRemove{}, result{}) {
+    new k = 0
+    for (new i = 0; str{i} != EOL; i++)
+    {
+        new removeChar = false
+        for (new j = 0; charsToRemove{j} != EOL; j++)
+        {
+            if (str{i} == charsToRemove{j})
+            {
+                removeChar = true
+                break
+            }
+        }
+        if (!removeChar)
+            result{k++} = str{i}
+    }
+    result{k} = EOL
+}
+
+// SearchStr(str, search) -> len
+str_search(const str{}, const search{}) {
+    new i,j
+    for (i = 0; str{i} != EOL; i++)
+    {
+        if (str{i} == search{0})
+        {
+            for (j = 1; search{j} != EOL; j++)
+            {
+                if (str{i + j} != search{j})
+                    break
+            }
+            if (search{j} == EOL)
+                return i
+        }
+    }
+    // La subcadena no fue encontrada
+    return -1;
+}
+
+// substr(buffer, startIndex, length, result) -> void
+str_substr(const buffer{}, startIndex, length, result{}) {
+    new buffer_len = 0;
+    while (buffer{buffer_len} != EOL) { buffer_len++ }
+
+    new count = 0
+    new i = startIndex
+
+    while (buffer{i} != EOL && (length == 0 || count < length))
+    {
+        result{count} = buffer{i}
+        count++
+        i++
+    }
+
+    result{count} = EOL
+}

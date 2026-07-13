@@ -1,0 +1,62 @@
+
+F5: Frame header
+01: n° do bico
+AA: A significa que os 4 bits de A são fixos. A significa que indica que está na base 10
+00 00 00 00: VOLUME DE REABASTECIMENTO. Significa que as casas decimais são definidas pelo PC. Se 1 casa decimal for definida, o último digito será a casa decimal. Se 2 casas forem definidas, os 2 últimos dígitos serão a casa decimal.
+
+00 00 00 00: VALOR DE REABASTECIMENTO. Significa que as casas decimais são definidas pelo PC. Se 1 casa decimal for definida, o último digito será a casa decimal. Se 2 casas forem definidas, os 2 últimos dígitos serão a casa decimal.
+
+
+
+F5: Frame header
+
+01: n° do bico
+
+AE: A significa que os 4 bits de A são fixos. E significa que indica que está na base 14 
+
+00 00 00 06 48 83: Nivel total de combustivel. Significa que as casas decimais são definidas pelo PC. Se 1 casa decimal for definida, o último digito será a casa decimal. Se 2 casas forem definidas, os 2 últimos dígitos serão a casa decimal. Neste caso o valor deverá ser de 648,83 (para 2 casas decimais)
+
+00 00 00 09 70 87: Valor total, idem para a explicação acima. (TOTAL 970,87)
+
+
+
+Response FUELING DATE
+F501A|A|00-00-00-00|00-00-00-00|D9|07
+      - ----------- ----------- -- --
+      |      |           |      |   |
+      |      |           |      |   +---> CheckDigit
+      |      |           |      |
+      |      |           |      +-------> Ultimo comando enviado
+      |      |           |
+      |      |           +--------------> Valor de Reabastecimiento
+      |      |
+      |      +--------------------------> Volumen de Reabastecimiento
+      | 
+      +---------------------------------> Proximos 10 bytes incluye CheckDigit
+
+
+Response READ TOTAL
+F501A|E|00-00-00-06-48-83|00-00-00-09-70-87|C5|2C
+      - ----------------- ----------------- -- --
+      |         |                 |         |   |
+      |         |                 |         |   +---> CheckDigit
+      |         |                 |         |
+      |         |                 |         +-------> Ultimo comando enviado
+      |         |                 |
+      |         |                 +-----------------> Valor Total
+      |         |
+      |         +-----------------------------------> Nivel total de combustible (BCD)
+      |
+      +---------------------------------------------> Proximos 14 bytes incluye CheckDigit
+
+
+Response FUELING DATE
+F501AA0000000000000000D907
+
+{0xF5,0x01,0xAA,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xD9,0x07}
+
+
+Response READ TOTAL
+F5 01 AE 00 00 00 06 48 83 00 00 00 09 70 87 C5 2C
+
+{0xF5,0x01,0xAE,0x00,0x00,0x00,0x06,0x48,0x83,0x00,0x00,0x00,0x09,0x70,0x87,0xC5,0x2C}

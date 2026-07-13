@@ -1,0 +1,124 @@
+// =========================================================
+//                  CONFIGURACIÓN DE CONSTANTES
+// =========================================================
+const PORT_INDEX            = 0         // Índice del puerto RS485 (Comúnmente usado para Modbus)
+const BAUD_RATE             = 19200     // Baudios por defecto del CIU
+const PARITY                = 1         // 1 = ODD Parity (Impar, por defecto del CIU)
+const STOP_BITS             = 0         // 0 = 1 Stop Bit (Por defecto del CIU)
+
+const CIU_PRIME_ADDR        = 31        // Dirección RTU del CIU Prime
+const TANK_BLOCK_INCREMENT  = 125       // Incremento de direcciones entre tanques (Basado en el mapa de CIU Prime01 HostPort 1)
+const MODBUS_FUNC_READ      = 0x03      // Función Modbus: Read Holding Registers
+
+const BUF_SIZE = 256
+const MODBUS_READ_SUCCESS = 1
+const MODBUS_READ_TIMEOUT = 0
+const MODBUS_READ_CRC_ERROR = -1
+
+// ProductLevel (ID 40)
+const PRODUCT_LEVEL_OFFSET  = 14
+const PRODUCT_LEVEL_LENGTH  = 2
+const PRODUCT_LEVEL_SCALING = 10000
+
+const WATER_LEVEL_OFFSET    = 16
+const WATER_LEVEL_LENGTH    = 2
+const WATER_LEVEL_SCALING   = 10000
+
+const PRODUCT_TEMP_OFFSET   = 18
+const PRODUCT_TEMP_LENGTH   = 2
+const PRODUCT_TEMP_SCALING  = 100
+
+// WaterLevel (ID 42)
+const WATER_LEVEL_OFFSET    = 17
+const WATER_LEVEL_LENGTH    = 2
+const WATER_LEVEL_SCALING   = 10000
+
+// Product Temp (ID 44)
+const PRODUCT_TEMP_OFFSET   = 20
+const PRODUCT_TEMP_LENGTH   = 1
+const PRODUCT_TEMP_SCALING  = 100
+const TEMP_BIAS = 30000
+
+main()
+{
+    new res_init = PortInit(PORT_INDEX, BAUD_RATE, BUF_SIZE, STOP_BITS, PARITY)
+    if (res_init == 1)
+    {
+      new port_name = "RS232-0"
+      if (PORT_INDEX == 1) port_name = "RS232-1"
+      if (PORT_INDEX == 2) port_name = "RS485"
+      Diagnostics("INFO: Puerto %s inicializado correctamente. (Baud: %d, Paridad: %d, StopBits: %d)", port_name, BAUD_RATE, PARITY, STOP_BITS)
+      
+      tank_num = 1
+      Diagnostics("--- Leyendo Tanque %d (RTU %d) en %s ---", tank_num, CIU_PRIME_ADDR, port_name)
+
+      // Leer PRODUCT_LEVEL, WATER_LEVEL y PRODUCT_TEMP en una sola petición
+      start_addr = (tank_num - 1) * TANK_BLOCK_INCREMENT + PRODUCT_LEVEL_OFFSET
+      total_length = PRODUCT_LEVEL_LENGTH + WATER_LEVEL_LENGTH + PRODUCT_TEMP_LENGTH
+      expected_bytes = 3 + (total_length * 2) + 2
+      tx_buf{8} = 0
+      rx_buf{256} = 0
+      data_raw{1} = 0
+      // Construir solicitud Modbus
+      tx_buf{0} = CIU_PRIME_ADDR
+      tx_buf{1} = MODBUS_FUNC_READ
+      tx_buf{2} = (start_addr >> 8) & 0xFF
+      tx_buf{3} = start_addr & 0xFF
+      tx_buf{4} = 0x00
+      tx_buf{5} = total_length & 0xFF
+
+      modbus_crc_calc = CRC16(tx_buf, 6)
+
+      tx_buf{6} = modbus_crc_calc & 0xFF
+      tx_buf{7} = (modbus_crc_calc >> 8) & 0xFF
+
+      PortWrite(PORT_INDEX, tx_buf, 8)
+      bytes_read = 0
+      i = 0
+      for(i=0; i < expected_bytes; i++)
+      {
+          temp_byte = 0
+          leidos = 0
+          leidos = PortRead(PORT_INDEX, temp_byte)
+          if (leidos > 0)
+          {
+              rx_buf{i} = temp_byte
+              bytes_read++
+          }
+          else
+          {
+              Diagnostics("Timeout de lectura en %s", port_name)
+              return
+          }
+      }
+      modbus_crc_calc = CRC16(rx_buf, bytes_read - 2)
+      modbus_crc_read = rx_buf{bytes_read - 2} | (rx_buf{bytes_read - 1} << 8)
+      if (modbus_crc_calc != modbus_crc_read)
+      {
+          Diagnostics("Fallo de CRC en %s", port_name)
+          return
+      }
+      // Extraer valores
+      // PRODUCT_LEVEL
+      product_level_raw = (rx_buf{3} << 8) | rx_buf{4}
+      product_level = product_level_raw / PRODUCT_LEVEL_SCALING
+      Diagnostics("ProductLevel (ID %d): %d (Valido) en %s", PRODUCT_LEVEL_OFFSET, product_level, port_name)
+      // WATER_LEVEL
+      water_level_raw = (rx_buf{5} << 8) | rx_buf{6}
+      water_level = water_level_raw / WATER_LEVEL_SCALING
+      Diagnostics("WaterLevel (ID %d): %d (Valido) en %s", WATER_LEVEL_OFFSET, water_level, port_name)
+      // PRODUCT_TEMP
+      product_temp_raw = (rx_buf{7} << 8) | rx_buf{8}
+      product_temp = product_temp_raw / PRODUCT_TEMP_SCALING
+      Diagnostics("ProductTemp (ID %d): %d (Valido) en %s", PRODUCT_TEMP_OFFSET, product_temp, port_name)
+      Diagnostics("---------------------------------")
+    }
+    else
+    {
+      new port_name = "RS232-0"
+      if (PORT_INDEX == 1) port_name = "RS232-1"
+      if (PORT_INDEX == 2) port_name = "RS485"
+      Diagnostics("FATAL: Fallo al inicializar el puerto %s", port_name)
+    }
+}
+

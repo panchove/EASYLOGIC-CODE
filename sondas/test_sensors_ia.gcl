@@ -1,0 +1,602 @@
+// --- Definiciones Generales ---
+//===============================
+const EOL = '\0' // Terminador de string (End Of Line)
+const CR = 0x0D  // Carriage Return
+const LF = 0x0A  // Line Feed
+
+// --- Configuracion del Puerto RS485 ---
+//=======================================
+const PORT_RS485          = 2    // Puerto a leer (RS485)
+const PORT_BAUDS          = 9600 // Baudios
+const PORT_READ_TIMEOUT   = 3000 // Timeout para esperar respuesta de la sonda (ms)
+const PORT_BUFFER_SIZE    = 256  // Tamaño del buffer del puerto (bytes)
+
+// --- Configuracion de Protocolo y Datos ---
+//===========================================
+const MAX_LEN_LINE        = 64   // Longitud máxima para líneas de respuesta/buffers de string
+const MAX_TOKENS          = 6    // Número máximo de tokens esperados en la respuesta (ej. address, status, temp, level, water, checksum)
+const MAX_VARS            = 5    // Número de variables a guardar por cada sonda en el TagArray (address, temp, level, water, density)
+const MAX_VAR_SIZE        = 4    // Tamaño en bytes de las variables (asumiendo int/float 32-bit)
+
+// --- Configuracion del TagArray Universal ---
+//==============================================
+const CMD_TAG_USER_ARRAY  = 0x6A // Puntero al tag array de usuario del dispositivo
+const DATA_UNIVERSAL_STRUC= 0x7F // Data type - universal structure
+const DATA_US_NUMBERS     = 0x01 // Tipo de dato: Numérico
+const DATA_US_STRING      = 0x00 // Tipo de dato: Cadena
+
+// --- Tamaños de Bytes para Descriptores Universales ---
+const DATA_US_SIZE_0      = 0x00 // 0 Byte
+const DATA_US_SIZE_1      = 0x01 // 1 Byte
+const DATA_US_SIZE_2      = 0x02 // 2 Bytes
+const DATA_US_SIZE_4      = 0x04 // 4 Bytes
+const DATA_US_SIZE_8      = 0x08 // 8 Bytes
+
+// --- Configuracion de Sondas ---
+//================================
+const MAX_PROBES_PER_GROUP= 4    // Cantidad de sensores por grupo (para organización en TagArray)
+const MAX_SONDAS          = 4    // Número total de sondas a leer
+// Declaración correcta de array de strings para Easy Script (variable global)
+new sonda_commands[MAX_SONDAS][MAX_LEN_LINE];
+
+// --- Modo de Depuración (Comentar/Descomentar para activar/desactivar la mayoría de Diagnostics) ---
+const DEBUG_MODE = 1 // 1 para activar, 0 para desactivar
+
+
+// --- Funciones Auxiliares de Bajo Nivel ---
+//===========================================
+
+// LenStr(in buffer) -> len
+// Devuelve la longitud de un string. El string siempre termina con '\0'.
+LenStr(buffer {}) {
+    new count = 0;
+    while (buffer {count} != EOL) {
+        count++;
+    }
+    return count;
+}
+
+// CopyStr(src, dest)
+// Copia el contenido de una cadena fuente a una cadena destino.
+CopyStr(src {}, dest {}) {
+    new i = 0;
+    while (src {i} != EOL) {
+        dest {i} = src {i};
+        i++;
+    }
+    dest {i} = EOL;
+}
+
+// AppendStr(src, dest{})
+// Añade el contenido de una cadena fuente al final de una cadena destino.
+AppendStr(src {}, dest {}) {
+    new i = LenStr(dest);
+    new j = 0;
+    while (src {j} != EOL) {
+        dest {i} = src {j};
+        i++;
+        j++;
+    }
+    dest {i} = EOL;
+}
+
+// RemoveChars(str, charsToRemove, result{})
+// Remueve los caracteres especificados de una cadena.
+RemoveChars(str {}, const charsToRemove {}, result {}) {
+    new i, j, k;
+    new strLen = LenStr(str);
+    new removeCharFlag;
+
+    for (i = 0, k = 0; i < strLen; i++) {
+        removeCharFlag = 0;
+        for (j = 0; charsToRemove {j} != EOL; j++) {
+            if (str {i} == charsToRemove {j}) {
+                removeCharFlag = 1;
+                break;
+            }
+        }
+        if (!removeCharFlag) {
+            result {k++} = str {i};
+        }
+    }
+    result {k} = EOL;
+}
+
+// SearchStr(str, search) -> pos
+// Devuelve la posicion de la primera ocurrencia de 'search' en 'str'.
+SearchStr(str {}, search {}) {
+    new i, j;
+    new strLen = LenStr(str);
+    new searchLen = LenStr(search);
+
+    if (searchLen == 0) return 0;
+
+    for (i = 0; i <= strLen - searchLen; i++) {
+        if (str {i} == search {0}) {
+            new match = 1;
+            for (j = 1; j < searchLen; j++) {
+                if (str {i + j} != search {j}) {
+                    match = 0;
+                    break;
+                }
+            }
+            if (match) return i;
+        }
+    }
+    return -1;
+}
+
+// SubStr(in buffer, in pos, out result)
+// Guarda la subcadena desde el inicio hasta la posicion especificada (exclusiva) en 'result'.
+SubStr(buffer {}, pos, result {}) {
+    new count = 0;
+    while (count < pos && buffer {count} != EOL) {
+        result {count} = buffer {count};
+        count++;
+    }
+    result {count} = EOL;
+    return;
+}
+
+// ResponseSonda(in port_sonda, in port_read_timeout, out response) -> void
+// Lee la respuesta del puerto RS485 y la guarda en un buffer, ignorando CRLF.
+ResponseSonda(port_sonda, port_read_timeout, response {}) {
+    new value = 0;
+    new count = 0;
+    new char_read_status;
+
+    while (count < MAX_LEN_LINE - 1) {
+        char_read_status = PortRead(port_sonda, value, port_read_timeout);
+        if (char_read_status == 0) {
+            break;
+        }
+        if (!(value == CR || value == LF)) {
+            response {count} = value;
+            count++;
+        }
+    }
+    response {count} = EOL;
+    return;
+}
+
+// Parser(in/out buffer, in cut_in, out token)
+// Extrae un token de un buffer usando 'cut_in' como delimitador.
+Parser(buffer {}, cut_in, token {}) {
+    new i = 0;
+    new token_idx = 0;
+
+    while (buffer {i} != EOL && buffer {i} != cut_in) {
+        token {token_idx} = buffer {i};
+        token_idx++;
+        i++;
+    }
+    token {token_idx} = EOL;
+
+    new src_idx = i;
+    if (buffer {src_idx} == cut_in) {
+        src_idx++;
+    }
+
+    new dest_idx = 0;
+    while (buffer {src_idx} != EOL) {
+        buffer {dest_idx} = buffer {src_idx};
+        dest_idx++;
+        src_idx++;
+    }
+    buffer {dest_idx} = EOL;
+}
+
+// atoi( buffer ) -> int
+// Convierte una cadena a un entero.
+atoi(buffer {}) {
+    new sign = 1;
+    new num = 0;
+    new i = 0;
+    new n = LenStr(buffer);
+
+    if (n > 0) {
+        if (buffer {0} == '-') {
+            sign = -1;
+            i++;
+        } else if (buffer {0} == '+') {
+            i++;
+        }
+    }
+
+    while (i < n && buffer {i} != EOL) {
+        if (buffer {i} >= '0' && buffer {i} <= '9') {
+            num = num * 10 + (buffer {i} - '0');
+        } else {
+            break;
+        }
+        i++;
+    }
+    return num * sign;
+}
+
+// atof( buffer ) -> INT (escalado a 2 decimales)
+// Convierte una cadena a un entero escalado, asumiendo 2 decimales de precisión.
+atof(buffer {}) {
+    new sign = 1;
+    new num = 0;
+    new i = 0;
+    new n = LenStr(buffer);
+    new decimal_found = 0;
+    new current_decimal_places = 0;
+    const DESIRED_DECIMAL_PLACES = 2;
+
+    if (n > 0) {
+        if (buffer {0} == '-') {
+            sign = -1;
+            i++;
+        } else if (buffer {0} == '+') {
+            i++;
+        }
+    }
+
+    while (i < n && buffer {i} != EOL) {
+        if (buffer {i} == '.') {
+            decimal_found = 1;
+            i++;
+            // No break here, continue to process digits after decimal
+        }
+        if (buffer {i} >= '0' && buffer {i} <= '9') {
+            num = num * 10 + (buffer {i} - '0');
+            if (decimal_found) { // Only count decimal places if a dot was found
+                current_decimal_places++;
+            }
+        } else {
+            break; // Stop if non-digit character found
+        }
+        i++;
+    }
+
+    // Adjust for desired decimal places if needed
+    while (current_decimal_places < DESIRED_DECIMAL_PLACES) {
+        num = num * 10;
+        current_decimal_places++;
+    }
+    // If more decimal places were parsed than desired, truncate
+    // (This is implicitly handled by the loop condition 'current_decimal_places < DESIRED_DECIMAL_PLACES')
+
+    return num * sign;h
+}
+
+// ConvertLE(value)
+// Convierte un entero de 4 bytes a Little-Endian o viceversa.
+ConvertLE(value) {
+    return ((value & 0x000000FF) << 24) |
+           ((value & 0x0000FF00) << 8) |
+           ((value & 0x00FF0000) >> 8) |
+           ((value & 0xFF000000) >> 24);
+}
+
+// PosChar(in buffer, int value) -> pos
+// Determina la primera posición de un caracter dentro del string.
+PosChar(buffer {}, value) {
+    new pos = 0;
+    while (buffer {pos} != EOL) {
+        if (buffer {pos} == value) {
+            return pos;
+        }
+        pos++;
+    }
+    return -1;
+}
+
+// MakeDescriptor(IN numbers, IN count, IN size) -> Byte Descriptor
+// Genera un descriptor para un grupo de parámetros de array de usuario de la estructura universal.
+MakeDescriptor(numbers, count, size) {
+    const MAX_SYMBOLS = 127;
+    const MAX_NUMBERS = 8; // Max 8 numeric values in a single descriptor
+
+    if (numbers) {
+        // For numeric descriptors:
+        if (count > MAX_NUMBERS) count = MAX_NUMBERS;
+        if (count < 1) count = 1; // At least one number
+        // Size mapping:
+        if (size < 0) size = 0; // Default to 0
+        if (size == 3) size = 4; // Map 3 bytes to 4 bytes (common alignment)
+        if (((size > 4) && (size < 8)) || (size > 8)) size = 8; // Map sizes between 4 and 8 to 8, or >8 to 8
+    } else {
+        // For string descriptors:
+        if (count > MAX_SYMBOLS) count = MAX_SYMBOLS;
+        if (count < 0) count = 0; // Empty string
+    }
+    // Descriptor format: [is_string (1 bit)] [count-1 (3 bits if numeric) or count (7 bits if string)] [size (4 bits if numeric)]
+    return ((numbers == 0) << 7) + (numbers ? ((count - 1) << 4) + size : count);
+}
+
+
+// --- Funciones de Interfaz y Procesamiento ---
+//==============================================
+
+// SendCommand(comando_sonda, response, group_idx, sonda_idx)
+// Envía el comando a la sonda especificada y espera una respuesta.
+SendCommand(comando_sonda[], response {}, group_idx, sonda_idx) {
+    new cmd_len = LenStr(comando_sonda);
+    new sonda_id_str[MAX_LEN_LINE];
+    RemoveChars(comando_sonda, "M\r", sonda_id_str);
+
+    if (DEBUG_MODE) Diagnostics("Enviando comando a la sonda %s...", sonda_id_str);
+    new bOK = PortWrite(PORT_RS485, comando_sonda, cmd_len);
+
+    if (!bOK) {
+        Diagnostics("ERROR => La sonda %s no pudo recibir el comando.", sonda_id_str);
+        return;
+    }
+
+    ResponseSonda(PORT_RS485, PORT_READ_TIMEOUT, response);
+    if (DEBUG_MODE) Diagnostics("Response [G:%d, S:%d, Cmd:%s] = '%s' (Len %d)", group_idx, sonda_idx, sonda_id_str, response, LenStr(response));
+}
+
+// ConvertToUniversalDescriptor(IN tag_array_buffer, IN group_index, IN tag_array_data_size, IN/OUT buffer_return)
+// Convierte los datos de un array de sondas a un descriptor universal para el TagArray.
+ConvertToUniversalDescriptor(tag_array_buffer {}, group_index, tag_array_data_size, buffer_return {}) {
+    new i = 0;
+    new total_len = 0;
+    new is_first_sonda_in_descriptor = 1;
+
+    // Inicializar buffer_return para asegurar que no haya basura
+    for (new k = 0; k < (MAX_LEN_LINE * MAX_PROBES_PER_GROUP * MAX_VAR_SIZE); k++) {
+        buffer_return{k} = 0;
+    }
+
+    buffer_return {i++} = DATA_UNIVERSAL_STRUC; // 0x7F
+    if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Universal Structure)", i-1, buffer_return{i-1});
+
+    // Header Descriptors for the group (these are examples, adapt as per your structure)
+    // MakeDescriptor(DATA_US_NUMBERS, count, size)
+    // Example: For group_idx, you might want specific placeholders or structure version
+    buffer_return {i++} = MakeDescriptor(DATA_US_NUMBERS, 7, DATA_US_SIZE_0); // Header Part 1 (0x60)
+    if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Header Part 1: Group Meta Data)", i-1, buffer_return{i-1});
+    
+    buffer_return {i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0); // Header Part 2 (0x10)
+    if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Header Part 2: More Meta Data)", i-1, buffer_return{i-1});
+    
+    buffer_return {i++} = MakeDescriptor(DATA_US_NUMBERS, 4, DATA_US_SIZE_0); // Header Part 3 (0x30)
+    if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Header Part 3: Even More Meta Data)", i-1, buffer_return{i-1});
+
+    // Descriptor and value for Group Index (1 element, 1 byte size)
+    buffer_return {i++} = MakeDescriptor(DATA_US_NUMBERS, 1, DATA_US_SIZE_1); // 0x01
+    if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Group Index Descriptor)", i-1, buffer_return{i-1});
+    
+    buffer_return {i++} = group_index; // Actual group index value (e.g., 0x00)
+    if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Group Index Value)", i-1, buffer_return{i-1});
+
+    // Loop to add each probe's data within this group
+    // tag_array_data_size / MAX_VAR_SIZE gives total count of individual numbers (e.g., 4 probes * 5 vars = 20)
+    // j iterates by MAX_VARS (5) to jump to the start of the next probe's data block in tag_array_buffer
+    for (new j = 0; j < tag_array_data_size / MAX_VAR_SIZE; j += MAX_VARS) {
+        if (DEBUG_MODE) Diagnostics("DEBUG: --- Procesando bloque de sonda, j=%d. Offset en tag_array_buffer: %d ---", j, j);
+        
+        // Add a separator descriptor if this is not the first probe in the descriptor
+        if (is_first_sonda_in_descriptor == 0) {
+            buffer_return {i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0); // 0x20 (Separator, e.g., between probes)
+            if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Probe Separator)", i-1, buffer_return{i-1});
+        }
+
+        // Descriptor for the current probe's data (MAX_VARS elements, 4 bytes each)
+        buffer_return {i++} = MakeDescriptor(DATA_US_NUMBERS, MAX_VARS, DATA_US_SIZE_4); // 0x44 (MAX_VARS-1=4, size=4)
+        if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Probe Data Descriptor: %d vars, %d bytes/var)", i-1, buffer_return{i-1}, MAX_VARS, DATA_US_SIZE_4);
+
+        // Add the actual data for each variable of the current probe
+        for (new k = 0; k < MAX_VARS; k++) {
+            new value_to_add = tag_array_buffer {j + k};
+            // Add byte by byte, assuming Little Endian (LSB first)
+            buffer_return {i++} = (value_to_add & 0xFF);         // Byte 0 (LSB)
+            buffer_return {i++} = ((value_to_add >> 8) & 0xFF);  // Byte 1
+            buffer_return {i++} = ((value_to_add >> 16) & 0xFF); // Byte 2
+            buffer_return {i++} = ((value_to_add >> 24) & 0xFF); // Byte 3 (MSB)
+            if (DEBUG_MODE) Diagnostics("DEBUG: Added Value %d (0x%X) from tag_array_buffer[%d] to descriptor (as 4 bytes LE).", value_to_add, value_to_add, j+k);
+        }
+        is_first_sonda_in_descriptor = 0;
+    }
+
+    // Final closing descriptor (example: for end of structure)
+    buffer_return {i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0); // 0x20
+    if (DEBUG_MODE) Diagnostics("DEBUG: Descriptor Byte %d: %X (Final Closing Descriptor)", i-1, buffer_return{i-1});
+
+    total_len = i;
+    return total_len;
+}
+
+// ProcessAndTagSondas(group_idx, start_sonda_idx, end_sonda_idx, current_group_sondas_count)
+// Procesa un grupo de sondas, lee sus datos, los guarda en variables globales
+// y los prepara para el TagArray universal.
+ProcessAndTagSondas(group_idx, start_sonda_idx, end_sonda_idx, current_group_sondas_count) {
+    // tag_array almacena los valores de todas las sondas de este grupo antes de la conversión a LE
+    new tag_array[MAX_VARS * MAX_PROBES_PER_GROUP];
+    new offset = 0; // Controla la posición de escritura en tag_array para cada sonda
+
+    for (new j = start_sonda_idx; j < end_sonda_idx; j++) {
+        new response[MAX_LEN_LINE];
+        new current_response_for_parsing[MAX_LEN_LINE]; // Buffer que modifica el Parser
+        
+        SendCommand(sonda_commands[j], response, group_idx, j);
+        CopyStr(response, current_response_for_parsing); // Inicializar el buffer para parseo
+
+        new tag_address     = 0;
+        new tag_status      = 0;
+        new tag_temperature = 0;
+        new tag_level       = 0;
+        new tag_water       = 0;
+        new tag_checksum    = 0;
+        new tag_density     = 0; // Variable no usada en el parseo, pero en TagArray
+
+        new protocol = 2; // Default a protocolo 2
+        // Define cual es el protocolo a usar: si "N0" está presente en la respuesta, es protocolo 1
+        if (SearchStr(response, "N0") >= 0) { // Usamos >= 0 para incluir si "N0" está al principio
+            protocol = 1;
+        }
+        
+        if (DEBUG_MODE) {
+            new temp_sonda_id_for_debug[MAX_LEN_LINE];
+            new current_sonda_cmd_copy[MAX_LEN_LINE];
+            CopyStr(sonda_commands[j], current_sonda_cmd_copy);
+            RemoveChars(current_sonda_cmd_copy, "M\r", temp_sonda_id_for_debug);
+            Diagnostics("Detectado Protocolo VERSION = %d para sonda ID: %s", protocol, temp_sonda_id_for_debug);
+        }
+
+        new token_idx = 0;
+        new current_token[MAX_LEN_LINE];
+        
+        // Bucle para parsear todos los tokens de la respuesta
+        while (token_idx < MAX_TOKENS) {
+            new delimiter_to_use;
+
+            // Evaluamos el token actual (token_idx) y el protocolo para decidir el delimitador
+            if (token_idx == 0) { // Primer token (serial de la sonda y protocolo)
+                if (protocol == 1) {
+                    delimiter_to_use = 'N';
+                } else { // Protocolo 2
+                    delimiter_to_use = '=';
+                }
+            } else { // Siguientes tokens (siempre delimitados por '=')
+                delimiter_to_use = '=';
+            }
+            
+            // Antes de llamar al Parser, verificar si hay algo para parsear.
+            // Si el buffer ya está vacío, no hay más tokens.
+            if (LenStr(current_response_for_parsing) == 0) {
+                if (DEBUG_MODE) Diagnostics("DEBUG: Buffer de respuesta vacio ANTES de Parser. Terminando parseo en token_idx %d.", token_idx);
+                break;
+            }
+
+            if (DEBUG_MODE) Diagnostics("DEBUG: Antes de Parser (token_idx %d). Buffer: '%s', Delimitador: '%c'", token_idx, current_response_for_parsing, delimiter_to_use);
+            
+            Parser(current_response_for_parsing, delimiter_to_use, current_token);
+            
+            if (DEBUG_MODE) Diagnostics("DEBUG: Despu?s de Parser. Token: '%s', Buffer restante: '%s'", current_token, current_response_for_parsing);
+
+            // Si el token extraído está vacío DESPUÉS del primer token,
+            // o si es el primer token Y el buffer restante está vacío (caso de respuesta muy corta),
+            // terminamos el parseo. Esto cubre casos donde no hay más delimitadores.
+            if (LenStr(current_token) == 0 && (token_idx > 0 || LenStr(current_response_for_parsing) == 0)) {
+                if (DEBUG_MODE) Diagnostics("DEBUG: Token extraido vacio o buffer agotado. Terminando parseo en token_idx %d.", token_idx);
+                break;
+            }
+
+            switch (token_idx) {
+                case 0:  { tag_address     = atoi(current_token); break; }
+                case 1:  { tag_status      = atoi(current_token); break; }
+                case 2:  { tag_temperature = atof(current_token); break; }
+                case 3:  { tag_level       = atof(current_token); break; }
+                case 4:  { tag_water       = atof(current_token); break; }
+                case 5:  { tag_checksum    = atoi(current_token); break; }
+            }
+            token_idx++;
+        }
+
+        // Lógica para sondas que no responden o parseo fallido (mantener valores en 0 o usar ID de comando)
+        if (tag_address == 0) {
+            new tag_sonda_num[MAX_LEN_LINE];
+            CopyStr(sonda_commands[j], tag_sonda_num); // Copiar comando para extraer ID
+            RemoveChars(tag_sonda_num, "M\r", tag_sonda_num); // Obtener solo el ID numérico
+            tag_address = atoi(tag_sonda_num); // Usar la dirección del comando como ID si no se pudo leer
+            // Si la sonda no responde o el parseo es incorrecto, los demás valores se mantienen en 0
+            tag_temperature = 0;
+            tag_level = 0;
+            tag_water = 0;
+            tag_density = 0; // Asegurarse que esté en 0 si no hay valor real
+            if (DEBUG_MODE) Diagnostics("Sonda %s no respondiу o parseo fallido. Valores predeterminados a 0. Address ID: %d", tag_sonda_num, tag_address);
+        }
+
+        new sonda_id_str[MAX_LEN_LINE];
+        CopyStr(sonda_commands[j], sonda_id_str);
+        RemoveChars(sonda_id_str, "M\r", sonda_id_str);
+        
+        // Almacenar los valores de la sonda actual en el tag_array
+        tag_array[offset + 0] = tag_address;
+        tag_array[offset + 1] = tag_temperature;
+        tag_array[offset + 2] = tag_level;
+        tag_array[offset + 3] = tag_water;
+        tag_array[offset + 4] = tag_density; // Asume 0 si no se parseó
+
+        if (DEBUG_MODE) {
+            Diagnostics("Valores de Sonda %s para TagArray (pre-LE):", sonda_id_str);
+            for (new k = 0; k < MAX_VARS; k++) {
+                Diagnostics("  Tag[%d] => %d (0x%X)", offset + k, tag_array[offset + k], tag_array[offset + k]);
+            }
+        }
+
+        // Convertir los valores de la sonda actual a Little Endian (in-place)
+        // El ConvertLE se aplica a cada valor entero antes de que se almacene byte a byte en el descriptor.
+        // Esto es importante porque el MakeDescriptor lo espera así.
+        for (new k = 0; k < MAX_VARS; k++) {
+            tag_array[offset + k] = ConvertLE(tag_array[offset + k]);
+        }
+
+        if (DEBUG_MODE) {
+            Diagnostics("Valores de Sonda %s para TagArray (post-LE, listos para descriptor):", sonda_id_str);
+            for (new k = 0; k < MAX_VARS; k++) {
+                Diagnostics("  Tag[%d] => %d (0x%X)", offset + k, tag_array[offset + k], tag_array[offset + k]);
+            }
+        }
+        
+        offset += MAX_VARS; // Mover el offset para la siguiente sonda en el tag_array
+
+        if (DEBUG_MODE) Diagnostics("===================================");
+    }
+
+    new tag_array_descriptor[MAX_LEN_LINE * MAX_PROBES_PER_GROUP * MAX_VAR_SIZE]; // Tamaño suficiente para el descriptor
+    // tag_array_data_size: El tamaño total en BYTES de los datos numéricos en tag_array para este grupo.
+    // Esto es (Número de variables por sonda) * (Tamaño en bytes por variable) * (Número de sondas en el grupo)
+    new tag_array_data_size_bytes = MAX_VARS * MAX_VAR_SIZE * current_group_sondas_count;
+    
+    new tag_array_descriptor_len = ConvertToUniversalDescriptor(tag_array, group_idx, tag_array_data_size_bytes, tag_array_descriptor);
+
+    if (DEBUG_MODE) {
+        Diagnostics("Longitud final del Array Descriptor para Grupo %d => %d bytes", group_idx, tag_array_descriptor_len);
+        Diagnostics("HEX DUMP del Array Descriptor:");
+        DiagnosticsHex(tag_array_descriptor, tag_array_descriptor_len );
+    }
+
+    TagWriteArray(CMD_TAG_USER_ARRAY, tag_array_descriptor_len, tag_array_descriptor);
+    Diagnostics("Se enviaron %d bytes al TagArray Universal para el Grupo %d", tag_array_descriptor_len, group_idx);
+}
+
+
+// --- Lógica Principal ---
+//==========================
+
+main() {
+    // Definición de los comandos de las sondas
+    CopyStr("M11244\r", sonda_commands[0]);
+    CopyStr("M11380\r", sonda_commands[1]);
+    CopyStr("M56985\r", sonda_commands[2]);
+    CopyStr("M77777\r", sonda_commands[3]);
+
+    // Inicialización del puerto RS485
+    new bOK = PortInit(PORT_RS485, PORT_BAUDS, PORT_BUFFER_SIZE);
+    if (bOK == 0) {
+        Diagnostics("ERROR => Se encontro un problema al inicializar el puerto RS485");
+        return;
+    }
+    Diagnostics("Puerto RS485 inicializado correctamente.");
+
+    // Cálculo del número de grupos de sondas a procesar
+    new total_groups = (MAX_SONDAS + MAX_PROBES_PER_GROUP - 1) / MAX_PROBES_PER_GROUP;
+    
+    Diagnostics("Total de Sondas: %d, Sondas por Grupo: %d", MAX_SONDAS, MAX_PROBES_PER_GROUP);
+    Diagnostics("Total de Grupos a Procesar: %d", total_groups);
+    
+
+    // Bucle principal para procesar cada grupo de sondas
+    for (new group_idx = 0; group_idx < total_groups; group_idx++) {
+        new start_sonda_idx = group_idx * MAX_PROBES_PER_GROUP;
+        new end_sonda_idx = (group_idx + 1) * MAX_PROBES_PER_GROUP;
+
+        // Asegurarse de no exceder el número total de sondas
+        if (end_sonda_idx > MAX_SONDAS) {
+            end_sonda_idx = MAX_SONDAS;
+        }
+
+        new current_group_sondas_count = end_sonda_idx - start_sonda_idx;
+
+        Diagnostics("--- Procesando Grupo %d (Sondas %d a %d) ---", group_idx, start_sonda_idx, end_sonda_idx - 1);
+        ProcessAndTagSondas(group_idx, start_sonda_idx, end_sonda_idx, current_group_sondas_count);
+    }
+
+    Diagnostics("<*><*><*> Fin del Script <*><*><*>");
+}

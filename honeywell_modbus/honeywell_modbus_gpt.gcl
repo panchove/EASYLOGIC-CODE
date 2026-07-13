@@ -1,0 +1,146 @@
+// =========================================================
+//                  CONFIGURAÇÃO DE CONSTANTES
+// =========================================================
+const SERIAL_PORT_INDEX = 0
+const BAUD_RATE         = 19200
+const PARITY            = 1   // ODD (igual à CIU)
+const STOP_BITS         = 0
+
+const CIU_PLUS_ADDR     = 41  // CORRIGIDO: Endereço do CIU Plus (41)
+const TANK_NUMBER       = 1   // Tanque a ser lido
+const TANK_INCREMENT    = 125 // Incremento entre tanques
+
+// Variáveis (IDs) do CIU Plus (Offset e Length para 32-bit)
+const TOV_OFFSET = 47   // ID 54: Offset no mapa do Tanque 1
+const TOV_LENGTH = 2    // CORRIGIDO: 32-bit requer 2 registros
+
+const GSV_OFFSET = 56  // ID 60: Offset no mapa do Tanque 1
+const GSV_LENGTH = 2   // CORRIGIDO: 32-bit requer 2 registros
+
+const TEMP_OFFSET = 44  // ID 44: Offset no mapa do Tanque 1
+const TEMP_LENGTH = 1  // 16-bit
+const TEMP_SCALING = 100 // Para aplicar o fator de 100
+const TEMP_BIAS = 30000 // Para compensar valores negativos
+
+const BUF_SIZE = 256
+new tx_buf{BUF_SIZE}
+new rx_buf{BUF_SIZE}
+
+// =========================================================
+//                  FUNÇÕES DE LÓGICA
+// =========================================================
+
+// Calcula o endereço Modbus final para o Tanque 1
+get_modbus_address(offset)
+{
+  // Tanque 1 começa em 0: (1 - 1) * 125 + offset
+  new start_addr = (TANK_NUMBER - 1) * TANK_INCREMENT
+  return start_addr + offset
+}
+
+
+// Função para escanear registros (adaptada para 16/32 bits)
+scan_register(reg_offset, length)
+{
+  new start_addr = get_modbus_address(reg_offset)
+  new expected = 3 + (length * 2) + 2  // Header (3) + Dados (2*L) + CRC (2)
+  new crc, calc_crc
+  new temp = 0
+  new bytes = 0
+  new modbus_val
+  new final_val
+
+  // --- 1. CONSTRUIR SOLICITAÇÃO ---
+  tx_buf{0} = CIU_PLUS_ADDR
+  tx_buf{1} = 3
+  tx_buf{2} = (start_addr >> 8) & 0xFF
+  tx_buf{3} = start_addr & 0xFF
+  tx_buf{4} = 0x00
+  tx_buf{5} = length & 0xFF // Quantidade de registros
+   
+  // --- 2. ENVIAR E RECEBER ---
+  crc = CRC16(tx_buf, 6)
+  tx_buf{6} = crc & 0xFF
+  tx_buf{7} = (crc >> 8) & 0xFF
+
+  //IMprime a solicitação para depuração
+  Diagnostics("DEBUG: Enviando solicitação para Addr %d: %x %x %x %x %x %x %x %x", start_addr, tx_buf{0}, tx_buf{1}, tx_buf{2}, tx_buf{3}, tx_buf{4}, tx_buf{5}, tx_buf{6}, tx_buf{7})
+
+  PortWrite(SERIAL_PORT_INDEX, tx_buf, 8)
+  
+  // 🛑 CRÍTICO: Esperar o Turnaround Delay de 20 msec do CIU Plus.
+  Delay(25) 
+
+  new i = 0
+  for (i = 0; i < expected; i++)
+  {
+    if (PortRead(SERIAL_PORT_INDEX, temp, 50)) // Timeout de 50ms
+    {
+      rx_buf{bytes} = temp
+      bytes++
+    }
+    else
+    {
+      Diagnostics("ERRO: Timeout lendo byte %d (Addr %d)", bytes, start_addr)
+      return 0 // timeout
+    }
+  }
+    
+    // --- 3. VALIDAR CRC E EXTRAIR ---
+  calc_crc = CRC16(rx_buf, bytes - 2)
+  crc = rx_buf{bytes - 2} | (rx_buf{bytes - 1} << 8)
+
+  Diagnostics("DEBUG: Addr %d, Bytes %d, CRC RX %X, CRC CALC %X", start_addr, bytes, crc, calc_crc)
+
+  if (crc != calc_crc)
+    {
+      Diagnostics("ERRO: Falha de CRC para Addr %d", start_addr)
+      return 0
+    }
+
+    // Extrai o valor de 32 bits (getIntFromBuf é necessário para 32-bit, senão Modbus-TCP)
+    modbus_val = getIntFromBuf(rx_buf, 3) 
+
+    // --- 4. APLICA ESCALAMENTO (Para valores reais) ---
+    if (reg_offset == TEMP_OFFSET)
+    {
+        // Temperatura: (Valor - 30000) / 100
+        final_val = (modbus_val - TEMP_BIAS) / TEMP_SCALING
+    }
+    else
+    {
+        // Volume: (Valores de 32 bits) / 100000
+        final_val = modbus_val / 100000
+    }
+    
+    return final_val
+}
+
+// =========================================================
+//                  FUNÇÃO PRINCIPAL
+// =========================================================
+main()
+{
+  Delay(500) // Espera inicial
+  if (!PortInit(SERIAL_PORT_INDEX, BAUD_RATE, BUF_SIZE, STOP_BITS, PARITY))
+  {
+    Diagnostics("ERRO FATAL: Falha ao inicializar a porta RS232.")
+    return
+  }
+
+  Diagnostics("=== INICIANDO LEITURA CIU PLUS (Tanque %d) ===", TANK_NUMBER)
+    
+  // 1. LER TOV (Volume Total Observado)
+  new tov = scan_register(TOV_OFFSET, TOV_LENGTH)
+  Diagnostics("TOV (Volume): %d", tov)
+
+  // 2. LER GSV (Volume Padrão Bruto)
+  new gsv = scan_register(GSV_OFFSET, GSV_LENGTH)
+    Diagnostics("GSV (Std Volume): %d", gsv)
+
+  // 3. LER TEMPERATURA (16-bit com Bias)
+  new temp = scan_register(TEMP_OFFSET, TEMP_LENGTH)
+    Diagnostics("Temperatura: %d C", temp)
+
+  Diagnostics("=== LEITURA COMPLETA ===")
+}

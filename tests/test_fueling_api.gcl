@@ -1,0 +1,304 @@
+// By GoldenM
+// Author: Francisco Prado 
+// Refactored and Optimized
+// Last compiled: 2023-02-22 (Original)
+// Refactored: 2024-06-03
+
+// --- Modo de depuración ---
+// Establece a 1 para activar los mensajes de diagnóstico detallados.
+// Establece a 0 para desactivarlos y tener una salida más limpia.
+const DEBUG_MODE                = 1
+
+// --- Constantes para la estructura universal de datos ---
+const DATA_TYPE_UNIVERSAL_STRUC = 0x7F // Tipo de dato - estructura universal
+const DATA_TYPE_NUMERIC         = 0x01 // Numérico
+const DATA_TYPE_STRING          = 0x00 // Cadena
+
+// --- Constantes para el tamaño de datos en bytes ---
+const DATA_SIZE_0_BYTE          = 0x00 // 0 Byte
+const DATA_SIZE_1_BYTE          = 0x01 // 1 Byte
+const DATA_SIZE_2_BYTES         = 0x02 // 2 Bytes
+const DATA_SIZE_4_BYTES         = 0x04 // 4 Bytes
+const DATA_SIZE_8_BYTES         = 0x08 // 8 Bytes
+
+// --- Límites y configuraciones del script ---
+const MAX_LEN_DESCRIPTOR        = 64   // Bytes - Longitud máxima del descriptor
+const MAX_TOKENS_4_BYTES        = 7    // Número máximo de tokens de 4 bytes a procesar
+const MAX_VARS_TO_SAVE          = 7    // Número máximo de variables de 4 bytes a guardar en el tag array
+const VAR_SIZE_BYTES            = 4    // Tamaño en bytes de las variables procesadas (32-bit integer)
+
+// --- Comandos de Tags ---
+const CMD_TAG_USER_ARRAY        = 0x6A // Comando para el tag de array de usuario
+
+// --- Otros límites ---
+const MAX_TICKET_VALUE          = 4294967295 // Valor máximo para el número de ticket (UINT32_MAX)
+
+main()
+{
+    Delay(3000) // Espera 5 segundos para asegurar la inicialización del dispositivo
+
+    new tokens[MAX_TOKENS_4_BYTES]     // Array para almacenar los valores de 4 bytes
+    new filename_counter[] = "contador1.txt" // Nombre del archivo para el contador persistente
+    new current_ticket = 0             // Último ticket generado + 1
+
+    // --- Gestión del contador persistente ---
+    if (FileExistCounter(filename_counter) == 1)
+    {
+        current_ticket = FileReadCounter(filename_counter)
+        if (DEBUG_MODE)
+        { // ADDED BRACES HERE
+            Diagnostics("Contador existente: %s, Valor: %d", filename_counter, current_ticket)
+        }
+    }
+    else
+    {
+        // Si el archivo no existe, lo creamos e inicializamos a 0
+        if (FileCreateCounter(filename_counter) == 1)
+        {
+            if (DEBUG_MODE)
+            { // ADDED BRACES HERE
+                Diagnostics("Archivo de contador creado: %s", filename_counter)
+            }
+            current_ticket = 0 // Asegurarse de que el ticket empiece en 0 si es un archivo nuevo
+        }
+        else
+        {
+            Diagnostics("ERROR: No se pudo crear el archivo de contador: %s", filename_counter)
+            // Manejar el error, quizás salir o reintentar
+            return // Sale del script si no se puede crear el archivo
+        }
+    }
+
+    SavePoint() // Guarda el estado actual de las variables persistentes
+
+    // --- Incrementar y guardar el próximo ticket ---
+    current_ticket++
+    SetVar(GTICKET, current_ticket) // Guarda el nuevo ticket en una variable global persistente
+    if (DEBUG_MODE)
+    { // ADDED BRACES HERE
+        Diagnostics("Ticket generado: %d", current_ticket)
+    }
+
+    // --- Recopilación de variables de 4 bytes (tokens) ---
+    tokens[0] = current_ticket
+    tokens[1] = GetVar(VEHICLE_ID)
+    tokens[2] = GetVar(ATTENDANT_ID)
+    tokens[3] = GetVar(START_TIME)
+    tokens[4] = GetVar(FLOWMETER_INI)
+    tokens[5] = GetVar(END_TIME)
+    tokens[6] = GetVar(FLOWMETER_END)
+
+    // --- Conversión de los tokens a Little-Endian ---
+    // Esta conversión es necesaria para asegurar la compatibilidad del orden de bytes
+    for (new i = 0; i < MAX_TOKENS_4_BYTES; i++)
+    {
+        tokens[i] = ConvertLE(tokens[i])
+    }
+
+    // --- Conversión a Descriptor Universal y Envío como TAG ---
+    new tag_array_descriptor{MAX_LEN_DESCRIPTOR}
+    new tag_array_descriptor_len = ConvertToUniversalDescriptor(tokens, MAX_VARS_TO_SAVE * VAR_SIZE_BYTES, tag_array_descriptor)
+
+    // Enviar el array como un TAG
+    new write_result = TagWriteArray(CMD_TAG_USER_ARRAY, tag_array_descriptor_len, tag_array_descriptor)
+
+    // --- Diagnósticos del envío ---
+    if (DEBUG_MODE)
+    {
+        Diagnostics("Longitud del Descriptor de Array: %d", tag_array_descriptor_len)
+        DiagnosticsHex(tag_array_descriptor, tag_array_descriptor_len)
+    }
+
+
+    if (write_result == 1) // Asumiendo que 1 = éxito, 0 = fallo
+    {
+        if (DEBUG_MODE)
+        { // ADDED BRACES HERE
+            Diagnostics("TAG de array de usuario enviado exitosamente.")
+        }
+    }
+    else
+    {
+        Diagnostics("ERROR: Fallo al enviar el TAG de array de usuario. Resultado: %d", write_result)
+    }
+
+    // --- Reinicialización de variables globales usadas ---
+    // Es buena práctica poner a cero las variables globales después de usarlas
+    // para evitar datos residuales en la próxima ejecución o evento.
+    SetVar(VEHICLE_ID, 0)
+    SetVar(ATTENDANT_ID, 0)
+    SetVar(START_TIME, 0)
+    SetVar(FLOWMETER_INI, 0)
+    SetVar(END_TIME, 0)
+    SetVar(FLOWMETER_END, 0)
+    SetVar(AUTHORIZED, 0)
+    SetVar(PUMP, 0)
+    SetVar(CONNECTION, 0)
+    SetVar(ODOMETER, 0)
+    SavePoint() // Guarda el estado reinicializado de las variables persistentes
+}
+
+// --- FUNCIONES AUXILIARES ---
+
+// ConvertLE(value)
+// @brief Convierte un entero de 4 bytes (32 bits) a Little-Endian o viceversa.
+// @param value El entero a convertir.
+// @return El entero convertido.
+ConvertLE(value)
+{
+    return ((value & 0x000000FF) << 24) |
+           ((value & 0x0000FF00) << 8) |
+           ((value & 0x00FF0000) >> 8) |
+           ((value & 0xFF000000) >> 24);
+}
+
+// ConvertToUniversalDescriptor(IN tag_array_buffer, IN tag_array_size, IN/OUT buffer_return)
+// @brief Convierte un array de datos a un formato de descriptor universal.
+//        Este formato es específico de Galileosky para empaquetar y transmitir datos.
+// @param tag_array_buffer Buffer de entrada que contiene los valores de los "tokens".
+// @param tag_array_size Tamaño en bytes del tag_array_buffer.
+// @param buffer_return Buffer de salida donde se construirá el descriptor universal.
+// @return La longitud total del descriptor universal generado.
+ConvertToUniversalDescriptor(tag_array_buffer{}, tag_array_size, buffer_return{})
+{
+    new i = 0 // Índice actual para el buffer_return
+    new total_len = 0 // Longitud total del descriptor
+
+    // --- Obtener variables de 1 byte y 4 bytes adicionales ---
+    // Asumimos que GetVar devuelve un entero de 32 bits, y extraemos el byte menos significativo.
+    new authorized_val = GetVar(AUTHORIZED) & 0xFF  // Byte de autorización
+    new pump_val       = GetVar(PUMP)       & 0xFF  // Byte de bomba
+    new connection_val = GetVar(CONNECTION) & 0xFF  // Byte de conexión (1=BT, 2=WiFi, 0=Desconocido)
+    new odometer_val   = GetVar(ODOMETER)           // Valor del odómetro (4 bytes)
+
+    // --- Encabezado de la estructura universal ---
+    buffer_return{i++} = DATA_TYPE_UNIVERSAL_STRUC // Marca el inicio de una estructura universal
+
+    // --- Descriptor para el bloque de 'tokens' (valores de 4 bytes) ---
+    // MakeDescriptor(tipo_dato, cantidad_elementos, tamaño_por_elemento)
+    buffer_return{i++} = MakeDescriptor(DATA_TYPE_NUMERIC, MAX_VARS_TO_SAVE, DATA_SIZE_4_BYTES)
+
+    // --- Copiar los tokens al descriptor ---
+    for (new j = 0; j < tag_array_size; j++)
+    {
+        buffer_return{i++} = tag_array_buffer{j} // Copia byte a byte los tokens convertidos a LE
+    }
+
+    // --- Descriptor para variables de 1 byte (AUTHORIZED, PUMP) ---
+    buffer_return{i++} = MakeDescriptor(DATA_TYPE_NUMERIC, 2, DATA_SIZE_1_BYTE)
+    buffer_return{i++} = authorized_val
+    buffer_return{i++} = pump_val
+
+    // --- Descriptor para variable de 1 byte (CONNECTION) ---
+    buffer_return{i++} = MakeDescriptor(DATA_TYPE_NUMERIC, 1, DATA_SIZE_1_BYTE)
+    buffer_return{i++} = connection_val
+
+    // --- Descriptor para variable de 4 bytes (ODOMETER) ---
+    buffer_return{i++} = MakeDescriptor(DATA_TYPE_NUMERIC, 1, DATA_SIZE_4_BYTES)
+    // Extraer bytes del odómetro (ya debe estar en el orden correcto si se pasó por ConvertLE)
+    // Asumiendo que el GetVar(ODOMETER) devuelve un valor de 32 bits y ConvertLE no es necesario
+    // si el valor se guarda directamente o si se quiere el odómetro "raw" y no convertido.
+    // Para consistencia con los tokens, el odómetro también debería ser convertido a LE.
+    new odometer_le = ConvertLE(odometer_val); // Aseguramos que está en Little-Endian
+
+    buffer_return{i++} = (odometer_le & 0xFF)         // Byte 0
+    buffer_return{i++} = ((odometer_le >> 8) & 0xFF)  // Byte 1
+    buffer_return{i++} = ((odometer_le >> 16) & 0xFF) // Byte 2
+    buffer_return{i++} = ((odometer_le >> 24) & 0xFF) // Byte 3
+
+    // --- Descriptor para una variable de reserva (0 bytes) ---
+    buffer_return{i++} = MakeDescriptor(DATA_TYPE_NUMERIC, 1, DATA_SIZE_0_BYTE)
+
+    total_len = i
+    return total_len
+}
+
+// MakeDescriptor(IN numbers, IN count, IN size) -> Byte Descriptor
+// @brief Genera un byte descriptor para un grupo de parámetros de un array de usuario
+//        de la estructura universal, siguiendo las reglas de Galileosky.
+// @param numbers Flag de tipo de dato (1 = numérico, 0 = cadena).
+// @param count Cantidad de elementos (longitud en bytes para cadena, 1-8 para números).
+// @param size Tamaño de memoria para un número (0, 1, 2, 4 o 8 bytes).
+// @return El byte descriptor generado.
+MakeDescriptor(numbers, count, size)
+{
+    const MAX_SYMBOLS_COUNT = 127 // Máximo para cadenas
+    const MAX_NUMBERS_COUNT = 8   // Máximo para números
+
+    if (numbers) // Si es numérico
+    {
+        if (count > MAX_NUMBERS_COUNT)
+            count = MAX_NUMBERS_COUNT
+        if (count < 1)
+            count = 1
+
+        // Normalización de tamaños de byte válidos según documentación de Galileosky
+        if (size == 3) // Si es 3 bytes, forzar a 4 bytes
+            size = DATA_SIZE_4_BYTES
+        if (((size > 4) && (size < 8)) || (size > 8)) // Si está entre 4 y 8 (excl. 8) o > 8, forzar a 8 bytes
+            size = DATA_SIZE_8_BYTES
+        if (size < 0) // No debería ser negativo, pero como seguridad
+            size = DATA_SIZE_0_BYTE
+
+    }
+    else // Si es cadena
+    {
+        if (count > MAX_SYMBOLS_COUNT)
+            count = MAX_SYMBOLS_COUNT
+        if (count < 0)
+            count = 0
+    }
+
+    // El bit más significativo (MSB) indica si es string (1) o number (0)
+    // Para números: [0][000][tamaño][cantidad_elementos-1]
+    // Para strings: [1][longitud_en_bytes]
+    return ((numbers == 0) << 7) + (numbers ? ((count - 1) << 4) + size : count);
+}
+
+// FileCreateCounter(file_name{})
+// @brief Crea un archivo para un contador persistente y lo inicializa a cero.
+// @param file_name Nombre del archivo a crear.
+// @return 1 si se creó exitosamente, 0 en caso de fallo.
+FileCreateCounter(file_name{})
+{
+    new data_buffer[1] // Un array para contener el valor de 0
+    new start_pos = 0
+    data_buffer[0] = 0 // Inicializar a 0
+
+    // Escribir 4 bytes (equivalente a un entero de 32 bits)
+    new write_bytes = FileWrite(file_name, data_buffer, VAR_SIZE_BYTES, start_pos)
+    if (write_bytes == VAR_SIZE_BYTES)
+        return 1 // Éxito
+    return 0     // Fallo
+}
+
+// FileReadCounter(file_name{})
+// @brief Lee el valor actual de un archivo contador persistente.
+// @param file_name Nombre del archivo a leer.
+// @return El valor del contador si la lectura es exitosa, -1 en caso de fallo.
+FileReadCounter(file_name{})
+{
+    new data_buffer[1] // Array para leer el valor del contador
+    new start_pos = 0
+    data_buffer[0] = 0 // Inicializar para evitar valores basura
+
+    // Leer 4 bytes (un entero de 32 bits)
+    new read_bytes = FileRead(file_name, data_buffer, VAR_SIZE_BYTES, start_pos)
+    if (read_bytes == VAR_SIZE_BYTES)
+        return data_buffer[0] // Retorna el valor leído
+    return -1                 // Fallo
+}
+
+// FileExistCounter(file_name{})
+// @brief Comprueba si un archivo contador persistente existe.
+// @param file_name Nombre del archivo a verificar.
+// @return 1 si el archivo existe, 0 si no.
+FileExistCounter(file_name{})
+{
+    new file_size = FileSize(file_name); // Intenta abrir el archivo y obtener su tamaño
+    if (file_size == -1)
+    {
+        return 0 // Archivo no existe o error al acceder
+    }
+    return 1     // Archivo existe
+}

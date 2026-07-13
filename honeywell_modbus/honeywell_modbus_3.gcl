@@ -1,0 +1,220 @@
+// =========================================================
+//                  CONFIGURACIÓN DE CONSTANTES
+// =========================================================
+const RS232_PORT_INDEX   = 0     // Índice del puerto RS232
+const BAUD_RATE          = 19200  
+const PARITY             = 1     // 1 = ODD Parity (Requerido por CIU)
+const STOP_BITS          = 0     
+
+const CIU_PRIME_ADDR       = 41    // Dirección RTU del CIU Prime es 31
+const TANK_BLOCK_INCREMENT = 125    
+const MODBUS_FUNC_READ     = 0x03   
+
+// Buffer de comunicación y códigos de retorno
+const BUF_SIZE = 256
+new tx_buf{BUF_SIZE}
+new rx_buf{BUF_SIZE}
+
+const MODBUS_READ_SUCCESS = 1
+const MODBUS_READ_TIMEOUT = 0
+const MODBUS_READ_CRC_ERROR = -1
+
+
+// =========================================================
+//       DEFINICIÓN DE OFFSSETS (CIU PRIME HP1)
+// =========================================================
+
+// ProductLevel (ID 40)
+const PRODUCT_LEVEL_OFFSET = 14
+const PRODUCT_LEVEL_LENGTH = 2
+const PRODUCT_LEVEL_SCALING = 10000
+
+// Product Temp (ID 44)
+const PRODUCT_TEMP_OFFSET  = 20
+const PRODUCT_TEMP_LENGTH  = 1
+const PRODUCT_TEMP_SCALING = 100
+const TEMP_BIAS = 30000
+
+// VapRoom Temp (ID 46)
+const VAPROOM_TEMP_OFFSET  = 22
+const VAPROOM_TEMP_LENGTH  = 1
+const VAPROOM_TEMP_SCALING = 100
+const VAPROOM_TEMP_BIAS   = 30000
+
+
+// =========================================================
+//         FUNCIONES DE UTILIDAD
+// =========================================================
+// Función de propósito general para lectura de entidad
+process_modbus_entity(tank_number, var_name_str, offset, length, scaling, bias)
+{
+  new res_code = 0
+  new start_addr = 0
+  new expected_bytes = 0
+  new data_raw[1] = 0
+  new value_raw = 0
+  new value_processed = 0
+
+  // 1. Calcular Dirección y Longitud Esperada
+  start_addr = get_modbus_address(tank_number, offset)
+  expected_bytes = 3 + (length * 2) + 2
+
+  // 2. Leer Dato Modbus Crudo
+  res_code = read_modbus_data(CIU_PRIME_ADDR, start_addr, length, data_raw, expected_bytes)
+
+  if (res_code == MODBUS_READ_SUCCESS)
+  {
+    value_raw = data_raw[0]
+    // 3. Aplicar Sesgo y Escalamiento
+    value_raw = value_raw - bias
+    value_processed = value_raw / scaling
+
+    Diagnostics("%s (Offset %d): %d (Valido)", var_name_str, offset, value_processed)
+  }
+  else if (res_code == MODBUS_READ_CRC_ERROR)
+  {
+    Diagnostics("%s (Offset %d): Fallo de CRC", var_name_str, offset)
+  }
+  else // MODBUS_READ_TIMEOUT
+  {
+    Diagnostics("%s (Offset %d): Fallo de Lectura/Timeout", var_name_str, offset)
+  }
+
+  return value_processed
+}
+
+// Función para calcular la dirección Modbus final de una entidad en un tanque
+get_modbus_address(tank_number, entity_offset)
+{
+  new tank_start_addr = (tank_number - 1) * TANK_BLOCK_INCREMENT
+  return tank_start_addr + entity_offset
+}
+
+// Función que lee datos Modbus, verifica el CRC y extrae el valor de 32 bits.
+read_modbus_data(slave_addr, start_addr, num_regs, data_out, expected_bytes)
+{
+  new bytes_read = 0
+  new modbus_crc_calc = 0
+  new modbus_crc_read = 0
+ 
+  // -- 1. Construir la solicitud Modbus (8 bytes) --
+  new tx_buf{8}
+  tx_buf{0} = slave_addr         // Dirección Esclavo
+  tx_buf{1} = MODBUS_FUNC_READ      // Código de Función 0x03
+  tx_buf{2} = (start_addr >> 8) & 0xFF  // Dirección de inicio HIGH
+  tx_buf{3} = start_addr & 0xFF     // Dirección de inicio LOW
+  tx_buf{4} = 0x00            // Cantidad de registros HIGH
+  tx_buf{5} = num_regs & 0xFF      // Cantidad de registros LOW
+ 
+  // -- 2. Calcular y adjuntar CRC --
+  modbus_crc_calc = CRC16(tx_buf, 6)
+  Diagnostics("CRC Calculado: 0x%x", modbus_crc_calc)
+
+  tx_buf{6} = modbus_crc_calc & 0xFF  
+  tx_buf{7} = (modbus_crc_calc >> 8) & 0xFF
+ 
+  // -- 3. Enviar Solicitud --
+  new bytes_enviados = PortWrite(RS232_PORT_INDEX, tx_buf, 8)
+  Diagnostics("Bytes Enviados: %d", bytes_enviados)
+ 
+  // -- 4. Leer Respuesta --
+  new i = 0
+  new temp_byte = 0
+  for(i=0; i < expected_bytes; i++)
+  {
+    if (PortRead(RS232_PORT_INDEX, temp_byte, 50))
+    {
+      rx_buf{bytes_read} = temp_byte
+      bytes_read++
+    }
+    else
+    {
+      return MODBUS_READ_TIMEOUT
+    }
+  }
+ 
+  if (bytes_read < expected_bytes)
+  {
+    return MODBUS_READ_TIMEOUT
+  }
+
+  // -- 5. Validar CRC --
+  modbus_crc_calc = CRC16(rx_buf, bytes_read - 2)
+  modbus_crc_read = rx_buf{bytes_read - 2} | (rx_buf{bytes_read - 1} << 8)
+
+  if (modbus_crc_calc != modbus_crc_read)
+  {
+    return MODBUS_READ_CRC_ERROR
+  }
+
+  // -- 6. Extraer Dato y Convertir a 32-bit Signed Integer --
+  data_out[0] = getIntFromBuf(rx_buf, 3)
+ 
+  return MODBUS_READ_SUCCESS
+}
+
+// =========================================================
+//       FUNCIÓN PRINCIPAL DE ORQUESTACIÓN
+// =========================================================
+process_and_display_tank_data(tank_number)
+{
+  Diagnostics("--- Leyendo Tanque %d (RTU %d - CIU PRIME) ---", tank_number, CIU_PRIME_ADDR)
+
+    // 1. ProductLevel (ID 40)
+  process_modbus_entity(
+    tank_number,
+    "ProductLevel (ID 40)",
+    PRODUCT_LEVEL_OFFSET,
+    PRODUCT_LEVEL_LENGTH,
+    PRODUCT_LEVEL_SCALING,
+    0
+  )
+
+    // 2. Product Temp (ID 44)
+  process_modbus_entity(
+    tank_number,
+    "ProductTemp (ID 44)",
+    // PRODUCT_TEMP_OFFSET,
+    PRODUCT_TEMP_LENGTH,
+    PRODUCT_TEMP_SCALING,
+    TEMP_BIAS
+  )
+
+    // 🛑 3. VapRoom Temp (ID 46)
+  process_modbus_entity(
+    tank_number,
+    "VapRoomTemp (ID 46)",
+    VAPROOM_TEMP_OFFSET,
+    VAPROOM_TEMP_LENGTH,
+    VAPROOM_TEMP_SCALING,
+    VAPROOM_TEMP_BIAS
+  )
+
+  Diagnostics("---------------------------------")
+}
+
+// =========================================================
+//         PUNTO DE ENTRADA MAIN
+// =========================================================
+main()
+{
+  new res_init
+  
+  // Inicializar el puerto RS-232
+  res_init = PortInit(RS232_PORT_INDEX, BAUD_RATE, BUF_SIZE, STOP_BITS, PARITY)
+  
+  if (res_init == 1)
+  {
+    Diagnostics("INFO: Puerto RS232 inicializado correctamente.")
+    
+    // Iterar y leer los datos para el Tanque 1
+    process_and_display_tank_data(1)
+    // Las lecturas para T2 y T3 están comentadas para simplificar la prueba inicial.
+    // process_and_display_tank_data(2)
+    // process_and_display_tank_data(3)
+  }
+  else
+  {
+    Diagnostics("FATAL: Fallo al inicializar el puerto RS232.")
+  }
+}

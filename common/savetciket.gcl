@@ -1,0 +1,60 @@
+main() {
+
+	new FILENAME_COUNTER = "contador1.txt"
+	
+	new ticket = GetVar(GTICKET)
+
+    //Persistimos el contador
+    if (FileWriteCounter(FILENAME_COUNTER, ticket) == -1)
+    {
+        Diagnostics("Error en %s, no pudo escribir el ticket %d",FILENAME_COUNTER, ticket)
+    }
+    SavePoint()
+}
+
+// Crea un archivo contador
+FileCreateCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return 1
+    return 0
+}
+
+// Escribe el nuevo valor del contador
+FileWriteCounter(file_name{}, value)
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = value
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return data_buffer[0]
+    return -1
+}
+
+// Devuelve el valor actual de contador
+FileReadCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new read_bytes = FileRead(file_name, data_buffer, 4, start_pos)
+    if (read_bytes == 4)
+        return data_buffer[0]
+    return -1
+}
+
+// Comprueba si existe el contador persistente
+FileExistCounter(file_name{})
+{
+    new file_size = FileSize(file_name); //Trata de abrir el archivo
+    if (file_size == -1)
+    {
+        return 0 //Fail
+    }
+    return 1 //Exist
+}

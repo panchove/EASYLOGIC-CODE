@@ -1,0 +1,249 @@
+t//Definiciones varias
+//===================
+const EOL                      = '\0'                //Determina el fin del string
+const PORT_RS232_0             = 0                   //Puerto a leer
+const PORT_RS232_1             = 1                   //Puerto a leer
+const PORT_RS485               = 2                   //Puerto a leer
+const PORT_BAUDS               = 9600                //Baudios
+const PORT_READ_TIMEOUT        = 6000                //Timeout para esperar respuesta de la sonda
+const PORT_PARITY_NONE         = 0
+const PORT_PARITY_ODD          = 1
+const PORT_PARITY_EVEN         = 2
+const PORT_STOPBIT_1           = 0
+const PORT_STOPBIT_2           = 1
+const PORT_BUFFER_SIZE         = 256                 //Tamaño del buffer
+
+const CR                       = 0x0D                //Return
+const LF                       = 0x0A                //Line Feed
+const MAX_LEN_LINE             = 64                  //64 * 4 = 256 Bytes
+
+const MY_PORT                  = PORT_RS232_0
+
+const CMD_INIT                 = 0xF5
+const CMD_WRITE_UNIT_PRICE     = 0xB2
+const CMD_READ_UNIT_PRICE      = 0xB6
+const CMD_WRITE_AMOUNT_PRESET  = 0xB5
+const CMD_WRITE_VOLUME_PRESET  = 0xB9
+const CMD_READ_DISPENSER_STATE = 0xD5
+const CMD_FUELING_DATE         = 0xD9
+const CMD_READ_TOTAL           = 0xC5
+const CMD_READ_SHIT_TOTAL      = 0xC7
+const CMD_START_FUELING        = 0xC3
+const CMD_STOP_FUELING         = 0xCA
+const CMD_ASK_FOR_CONTROL      = 0xE5
+const CMD_RETURN_CONTROL       = 0xE7
+const CMD_CLEAR_SHIFT_TOTAL    = 0xEA
+const CMD_PAUSE_FUELING        = 0xBA
+const CMD_CONTINUE_FUELING     = 0xB3
+
+main()
+{
+    Delay(1000)
+    new bOK = PortInit(MY_PORT, PORT_BAUDS, PORT_BUFFER_SIZE, PORT_STOPBIT_1, PORT_PARITY_EVEN)
+    if (bOK == 0) //Fail
+    {
+        Diagnostics( "ERROR => Se encontro un problema al inicializar el puerto RS232-%d", MY_PORT )
+        return 
+    }
+    Diagnostics( "Se ha inicializado el puerto RS232-%d", MY_PORT )
+
+    new dispenser_id = GetVar(DISPENSER_ID)
+    //Status
+    new count = 5
+    new cmd[4]
+    PrepareCmdSimple(CMD_RETURN_CONTROL, dispenser_id, cmd)
+    new result[MAX_LEN_LINE]
+
+    Diagnostics("Enviando COMANDO RETURN CONTROL => Len %d bytes", count)
+    DiagnosticsHex(cmd, count)
+    SendCommand(cmd, count, result)
+    
+    // Se lee el status
+    count = 5
+    PrepareCmdSimple(CMD_READ_DISPENSER_STATE, dispenser_id, cmd)
+
+    Diagnostics("Enviando COMANDO STATUS => Len %d bytes", count)
+    DiagnosticsHex(cmd, count)
+    SendCommand(cmd, count, result)
+
+    new st_noozle = GetStatusNozzle(result{03})
+    new st_supply = GetStatusSupply(result{03})
+    new st_type_supply = GetStatusTypeSupply(result{03})
+
+    Diagnostics("           Response Status => %x", result{03})
+    Diagnostics("     Status Nozzle - bit 7 -> %x  (1 => retirar bico           0 => Escolha bico )", st_noozle) 
+    Diagnostics("     Status Supply - bit 5 -> %x  (1 => Iniciar Abastecimiento 0 => Pare abastecendo )", st_supply) 
+    Diagnostics("Status Type Supply - bit 3 -> %x  (1 => Controlada             0 => Autorregulação)", st_type_supply)
+
+    //Se guardan los estados en Variables
+    //===================================
+    SetVar(STS_NOOZLE, st_noozle)
+    SetVar(STS_SUPPLY, st_supply)
+    SetVar(STS_TYPE_SUPPLY, st_type_supply)
+}
+
+//SendCommand(comando_sonda)
+//Envia el comando a la sonda especificada
+//========================================
+SendCommand( comando_sonda[], count, response{} )
+{
+    //Se envia comando a la sonda
+    //===========================
+    new bOK = PortWrite( MY_PORT, comando_sonda, count )
+    if(!bOK) //Fail
+    {
+        Diagnostics("ERROR => Lepam no pudo recibir el comando." )
+    }
+    //Obtenemos la respuesta de la sonda
+    //==================================
+    count = ResponseDevice( MY_PORT, PORT_READ_TIMEOUT, response )
+
+    Diagnostics("Se leyeron %d bytes", count)
+    Diagnostics("Response Comando => " )
+    DiagnosticsHex(response, count)
+}
+// ResponseDevice(in port_sonda, in port_read_timeout, out response) -> countBytes
+// ===============================================================================
+ResponseDevice( port_sonda, port_read_timeout, response{} )
+{
+    new value = 0
+    new count = 0
+    //Mientas haya datos en el buffer del puerto
+    while( PortRead(port_sonda, value, port_read_timeout) )
+    {
+        response{count} = value
+        count++
+    }
+    return count
+}
+
+// ===============================================================================
+// LEPAM - Basic Functions
+// ===============================================================================
+
+// PrepareCmdSimple(cmd, dispenser, result{}) -> countBytes
+// Prepara la estructura de un comando simple
+// ===============================================================
+PrepareCmdSimple( cmd, dispenser, result{} )
+{
+    result{0} = CMD_INIT                // Comando Inicial (0xF5)
+    result{1} = dispenser               // Dispensador (01-99)
+    result{2} = CCN(2)                  // Codigo de Control (A0-AF)
+    result{3} = cmd                     // Comando (See CMD_ const)
+    result{4} = CheckDigit(result, 4)   // CRC
+    return 5                            // Devuelve la cantidad de bytes
+}
+// PrepareCmdParam(cmd, dispenser, ccn, value, result{}) -> countBytes
+// Prepara la estructura de un comando con parametro
+// ===============================================================
+PrepareCmdParam( cmd, dispenser, param, result{} )
+{
+    new value[0] = DecToBcd( param )    // Convierte a BCD
+
+    result{0} = CMD_INIT                // Comando Inicial (0xF5)
+    result{1} = dispenser               // Dispensador (01-99)
+    result{2} = CCN(6)                  // Codigo de Control (A0-AF)
+    result{3} = value{3}                // BCD = 4 bytes
+    result{4} = value{2}
+    result{5} = value{1}
+    result{6} = value{0}
+    result{7} = cmd                     // Comando (See CMD_ const)
+    result{8} = CheckDigit(result, 8)   // CRC
+    return 9                            // Devuelve la cantidad de bytes
+}
+// CCN(num)
+// Convierte un entero a un codigo de control
+// El codigo de control especifica la cantidad de bytes que siguen
+// ===============================================================
+CCN( num )
+{
+    num = num % 0x10; // Range 0x00 - 0x0F
+    return 0xA0 + num;
+}
+// CheckDigit(bytes{}, size)
+// Devuelve un CRC 
+// basado en AND
+// ===============================================================
+CheckDigit( bytes{}, size )
+{
+    new r = 0;
+    for(new i = 0; i < size; i++)
+        r ^= bytes{i}
+    return r & 0x7F
+}
+// DecToBcd(N)
+// Convierte un numero decimal en BCD
+// ===============================================================
+DecToBcd( N )
+{
+    new bcd = 0
+    new carry = 0
+    new multiplier = 1
+    while (N != 0)
+    {
+        new digit = N % 10
+        new bcd_digit = digit + carry
+        if (bcd_digit >= 10) 
+        {
+            bcd_digit -= 10
+            carry = 1
+        }
+        else
+            carry = 0
+        bcd += bcd_digit * multiplier;
+        multiplier *= 16
+        N /= 10;
+    }
+    return bcd
+}
+// BcdToDec(N)
+// Convierte un numero BCD a decimal
+// ===============================================================
+Bcd2Dec( bcd )
+{
+    new decimal = 0;
+    new multiplier = 1;
+    while (bcd != 0) 
+    {
+        new digit = bcd & 0x0F;
+        decimal += digit * multiplier;
+        multiplier *= 10;
+        bcd >>= 4;
+    }
+    return decimal;
+}
+// isBitSet(value, bit_position) -> boolean
+// Determina si un bit en particular esta activo
+// ===============================================================
+isBitSet( value, bit_position ) 
+{
+    new mask = (1 << bit_position);
+    return (value & mask) != 0;
+}
+
+// ===============================================================================
+// LEPAM - Status
+// ===============================================================================
+
+// GetStatusNozzle(value)
+// 1 = Retirar Bico
+// 0 = Escolha Pico
+GetStatusNozzle(value)
+{
+    return isBitSet(value, 7)
+}
+// GetStatusSupply(value)
+// 1 = Iniciar o abastecimento
+// 0 = Pare abastecendo
+GetStatusSupply(value)
+{
+    return isBitSet(value, 5)
+}
+// GetStatusTypeSupply(value)
+// 1 = Controlada
+// 0 = Autorregulação
+GetStatusTypeSupply(value)
+{
+    return isBitSet(value, 3)
+}
+

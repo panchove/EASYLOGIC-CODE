@@ -1,0 +1,213 @@
+//By GoldenM 
+//Author: Francisco Prado
+//Last compiled: 2023-02-22
+const EOL                      = '\0'                //Determina el fin del string
+const DATA_UNIVERSAL_STRUC     = 0x7F                //Data type - universal structure
+
+const DATA_US_NUMBERS          = 0x01                //Numerico
+const DATA_US_STRING           = 0x00                //Cadena
+
+const DATA_US_SIZE_0           = 0x01                //1 Byte
+const DATA_US_SIZE_1           = 0x01                //1 Byte
+const DATA_US_SIZE_2           = 0x02                //2 Bytes
+const DATA_US_SIZE_4           = 0x04                //4 Bytes
+const DATA_US_SIZE_8           = 0x08                //8 Bytes
+
+const MAX_LEN_DESCRIPTOR       = 33                  //Bytes
+const MAX_TOKENS               = 7                   //Numero maximo de tokens de 4 bytes
+const MAX_VARS                 = 7                   //Numero maximo de variables de 4 bytes a guardar en el tag array
+const MAX_VAR_SIZE             = 4                   //Tamaño en bytes de las variables
+
+const CMD_TAG_USER_ARRAY       = 0x6A
+const MAX_INT_VALUE            = 4294967295          // MAX NUMERO DE TICKETS A GENERAR
+
+main()
+{
+    new tokens[MAX_TOKENS]
+    new FILENAME_COUNTER[] = "contador.txt"
+    new ticket = 0    //Sera el ultimo ticket generado + 1
+
+    if (FileExistCounter(FILENAME_COUNTER) == 1)
+    {
+        ticket = FileReadCounter(FILENAME_COUNTER)
+    }
+
+    SavePoint()
+
+    //Aqui se incrementa el proximo ticket
+    ticket++
+    Diagnostics("Archivo contador.txt existe => %d", FileExistCounter(FILENAME_COUNTER))
+    Diagnostics("           Operation Number => %d", ticket )
+
+    //Varaibles 4 bytes
+    tokens[0] = ticket
+    tokens[1] = GetVar(VEHICLE_ID)
+    tokens[2] = GetVar(ATTENDANT_ID)
+    tokens[3] = GetVar(START_TIME)
+    tokens[4] = GetVar(FLOWMETER_INI)
+    tokens[5] = GetVar(END_TIME)
+    tokens[6] = GetVar(FLOWMETER_END)
+
+    //Se hace la conversion a Little endian
+    for(new i = 0; i < MAX_TOKENS; i++)
+    {
+        tokens[i] = ConvertLE(tokens[i])
+    }
+
+    //Convert to Universal Descriptor
+    //-------------------------------
+    new tag_array_descriptor{MAX_LEN_DESCRIPTOR}
+    new tag_array_descriptor_len = ConvertToUniversalDescriptor(tokens, MAX_VARS * MAX_VAR_SIZE, tag_array_descriptor)
+
+    //Se envia como TAG
+    new res = TagWriteArray( CMD_TAG_USER_ARRAY, tag_array_descriptor_len, tag_array_descriptor )
+    Diagnostics("Array Descriptor Len =>> %d", tag_array_descriptor_len)
+    DiagnosticsHex(tag_array_descriptor, tag_array_descriptor_len)
+
+    //Persistimos el contador
+    if (FileWriteCounter(FILENAME_COUNTER, ticket) == -1)
+    {
+        Diagnostics("Error al persistir el ticket %d en el archivo %s", ticket, FILENAME_COUNTER)
+    }
+    SavePoint()
+
+
+    //Se pone a cero las variables globales
+    SetVar(VEHICLE_ID, 0)
+    SetVar(ATTENDANT_ID, 0)
+    SetVar(START_TIME, 0)
+    SetVar(FLOWMETER_INI, 0)
+    SetVar(END_TIME, 0)
+    SetVar(FLOWMETER_END, 0)
+    SetVar(AUTHORIZED,0)
+    SetVar(PUMP,0)
+    SavePoint()
+
+}
+// ConvertLE()
+// Convierte un Int 4 bytes a Littel-Endian
+// ========================================
+ConvertLE( value )
+{
+  new num[1]
+  num[0] = value
+  return num{0} | (num{1}<<8) | (num{2}<<16) | (num{3}<<24);
+}
+// ConvertToUniversalDescriptor(IN tag_array_buffer, IN tag_array_size, IN/OUT buffer_return)
+// tag_array_buffer --> el buffer que contiene los valores de cada una de las sondas
+// tag_array_size --> el tamaño del array
+// buffer_return --> el buffer de retorno que contiene el descriptor universal
+ConvertToUniversalDescriptor(tag_array_buffer{},tag_array_size, buffer_return{})
+{
+    new i=0
+    new total = 0
+
+    //Variables Tipo Byte
+    new auth[1]
+    new pump[1] 
+    
+    auth[0] = GetVar(AUTHORIZED)
+    pump[0] = GetVar(PUMP)
+
+
+    buffer_return{i++} = DATA_UNIVERSAL_STRUC
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, MAX_VARS, DATA_US_SIZE_4)
+
+    for(new j = 0; j < tag_array_size; j++)
+    {
+        buffer_return{i++} = tag_array_buffer{j} 
+    }
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_1) 
+    buffer_return{i++} = auth{3} 
+    buffer_return{i++} = pump{3} 
+    buffer_return{i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0) //Se reservan los dos suguientes parametros
+
+    total = i
+    return total
+}
+
+// MakeDescriptor(IN numbers, IN count, IN size) -> Byte Descriptor
+// Generating a descriptor for a user array parameters group of the universal structure
+//
+// numbers --> flag of a numeric data type (=1 - numbers, =0 - string)
+// count   --> amount of elements: length in bytes (0 to 127) for a string, 1 to 8 for numbers
+// size    --> memory size for a number: 0, 1, 2, 4 or 8 (not taken into account for string data type) 
+// ===================================================================================================
+MakeDescriptor(numbers, count, size)
+{
+    const MAX_SYMBOLS = 127
+    const MAX_NUMBERS = 8
+    if (numbers)
+    {    
+        if (count > MAX_NUMBERS)
+            count = MAX_NUMBERS
+
+        if (count < 1)
+            count = 1
+
+        if (size < 0)
+        size = 0
+
+        if (size == 3)
+            size = 4
+
+        if (((size > 4) && (size < 8)) || (size > 8))
+            size = 8
+    }
+    else
+    {
+        if (count > MAX_SYMBOLS)
+            count = MAX_SYMBOLS
+
+        if (count < 0)
+            count = 0
+    }
+
+    return ((numbers == 0) << 7) + (numbers ? ((count - 1) << 4) + size : count);
+}
+
+//Crea un archivo contador
+FileCreateCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return 1
+    return 0
+}
+//Escribe el nuevo valor del contador
+FileWriteCounter(file_name{}, value)
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = value
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return value
+    return -1    
+}
+
+//Devuelve el valor actual de contador
+FileReadCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new read_bytes = FileRead(file_name, data_buffer, 4, start_pos)
+    if (read_bytes == 4)
+        return data_buffer[0]
+    return -1
+}
+
+//Comprueba si existe el contador persistente
+FileExistCounter(file_name{})
+{
+    new file_size = FileSize(file_name); //Trata de abrir el archivo
+    if (file_size == -1)
+    {
+        return 0 //Fail
+    }
+    return 1 //Exist
+}

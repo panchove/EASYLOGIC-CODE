@@ -1,0 +1,35 @@
+{
+  "name": "clike-script",
+  "displayName": "CLike Script (EasyLogic / Galileosky)",
+  "description": "Resaltado de sintaxis para scripts C-like de EasyLogic/Galileosky (SmartTank). Extension .gcl",
+  "version": "0.1.0",
+  "publisher": "easylogic",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "clike-script",
+        "aliases": [
+          "CLike Script",
+          "clike-script"
+        ],
+        "extensions": [
+          ".gcl"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "clike-script",
+        "scopeName": "source.gcl",
+        "path": "./syntaxes/clike-script.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,158 @@
+// Definiciones varias
+// ===================
+const EOL                   = '\0'   //Determina el fin del string
+const PORT_RS232_0          = 0      //Puerto a leer
+const PORT_RS232_1          = 1      //Puerto a leer
+const PORT_RS485            = 2      //Puerto a leer
+const PORT_BAUDS            = 9600   //Baudios
+const PORT_READ_TIMEOUT     = 6000   //Timeout para esperar respuesta de la sonda
+const PORT_PARITY_NONE      = 0
+const PORT_PARITY_ODD       = 1
+const PORT_PARITY_EVEN      = 2
+const PORT_STOPBIT_1        = 0
+const PORT_STOPBIT_2        = 1
+const PORT_BUFFER_SIZE      = 256    //Tamaño del buffer
+
+const MY_PORT               = PORT_RS232_0
+
+const CR                    = 0x0D   //Return
+const LF                    = 0x0A   //Line Feed
+const MAX_LEN_LINE          = 64     //64 * 4 = 256 Bytes
+
+//  Control Character in Protocol
+//  -----------------------------
+const ETX                   = 0x03   //End of Text
+const DLE                   = 0x10   //Data Link Escape
+const SF                    = 0xFA   //Stop flag
+
+//  ADR     Slave device address for message 00H-FFH (begins from 50H-6FH by default)
+//  CRC-1   LSB of CRC-16 word. 
+//          CRC is calculated from the first byte in the message (ADR) to the last data byte. 
+//          CRC is initialised to 0000H.
+//  CRC-2   MSB of CRC-16 word.
+//  CTRL    Control character and block sequence number
+
+const ADR                   = 0x50
+
+//  Different control characters
+//  ----------------------------
+const POLL                  = 0x20
+//  DATA    30H-3FH
+//  ACK     C0H-CFH
+//  NAK     50H-5FH
+//  EOT     70H-7FH
+//  ACKPOLL E0H-EFH Optional. Normally not used since ACK followed by POLL is almost as efficient.
+
+main()
+{
+
+    Delay(1500)
+    new bOK = PortInit(MY_PORT, PORT_BAUDS, PORT_BUFFER_SIZE, PORT_STOPBIT_1, PORT_PARITY_EVEN)
+    if (bOK == 0) //Fail
+    {
+        //Se guardan los estados en Variables
+        //===================================
+        DiaplyErrorPor(MY_PORT)
+        return 
+    }
+    DisplayPortused(MY_PORT)
+
+    new command[MAX_LEN_LINE]
+    new result[MAX_LEN_LINE]
+    for (new i=1;i<10;i++)
+    {
+        new count = PrepareCommand(0x01, POLL, SF, command )
+        Delay(1000)
+        SendCommand(command, count, result)        
+    }
+}
+
+// PrepareCmdSimple(adr, ctrl, seq, result{}) -> countBytes
+// Prepara la estructura de un comando simple
+// ===================================================
+PrepareCommand( adr, ctrl, seq, result{} )
+{
+    result{0} = adr     // DEVICE ADDRESS
+    result{1} = ctrl	// CONTROL
+    result{2} = seq     // SEQUENCE
+    return 3
+}
+
+// SendCommand(comando_sonda)
+// Envia el comando a la sonda especificada
+// ========================================
+SendCommand( comando[], count, response{} )
+{
+
+    //Se envia comando a la sonda
+    //===========================
+    new bOK = PortWrite( MY_PORT, comando, count )
+    if(!bOK) //Fail
+    {
+        Diagnostics("ERROR => Dart Line no pudo recibir el comando." )
+    }
+    //Obtenemos la respuesta de la sonda
+    //==================================
+    count = ResponseDevice( MY_PORT, PORT_READ_TIMEOUT, response )
+
+    Diagnostics("Se leyeron %d bytes", count)
+    Diagnostics("Response Comando => " )
+    DiagnosticsHex(response, count)
+
+}
+
+// ResponseDevice(in port, in port_read_timeout, out response) -> countBytes
+// =========================================================================
+ResponseDevice( port_read, port_read_timeout, response{} )
+{
+    new value = 0
+    new count = 0
+    //Mientas haya datos en el buffer del puerto
+    while( PortRead( port_read, value, port_read_timeout) )
+    {
+        response{count} = value
+        count++
+    }
+    return count
+}
+
+
+// IsAck(value)
+// ============
+int IsACK(value) {
+    return (value >= 0xC0 && value <= 0xCF)
+}
+
+// IsNak(value)
+// ============
+int IsNAK(value) {
+    return (value >= 0x50 && value <= 0x5F)   
+}
+
+// IsEOT(value)
+// ============
+int IsEOT(value) {
+    return (value >= 0x50 && value <= 0x5F)
+}
+
+// IsAckPoll(value)
+// Optional. Normally not used since ACK followed by POLL is almost as efficient
+// =============================================================================
+int IsAckPoll(value) {
+    return (value >= 0xE0 && value <= 0xEF)
+}
+
+void DisplayErrorPort(port)
+{
+    if (port==2)
+        Diagnostics( "ERROR => Se encontro un problema al inicializar el puerto RS485")
+    else
+        Diagnostics( "ERROR => Se encontro un problema al inicializar el puerto RS232-%d", port)
+}
+void DisplayPortUsed(port)
+{
+    if(port==2)
+        Diagnostics( "Se ha inicializado el puerto RS485")
+    else
+        Diagnostics( "Se ha inicializado el puerto RS232-%d", port)
+}

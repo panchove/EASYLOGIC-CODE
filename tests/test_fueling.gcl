@@ -1,0 +1,148 @@
+forward CalculeCRC16_X25(data{}, len)
+forward reverse_16bits(x)
+forward AppendHexCRC(buffer{}, start_pos, crc_val)
+forward AsciiToInt(buffer{}, len)
+
+main() {
+    Delay(3000)
+    Diagnostics("=== SYNC LAYRZ: DEBUG FILE ===")
+
+    // Definición de nombre con ruta raíz explícita
+    new fileName{} = "/keys_received.txt"
+    
+    // 1. REINICIO DE ARCHIVO
+    FileDelete(fileName)
+    // Forzamos la creación escribiendo un byte nulo al inicio
+    new init_buf{1} = {0}
+    FileWrite(fileName, init_buf, 0, 0) 
+    Diagnostics("Archivo intentado crear en /")
+
+    new imei{16}
+    new msg{512} 
+    new pos = 0
+    new total_received = 0
+    GetIMEI(imei, 16)
+
+    // 2. LOGIN
+    for (new i = 0; i < 15; i++) { msg{pos} = imei{i}; pos++; }
+    msg{pos} = 59; pos++
+    new crc_login = CalculeCRC16_X25(msg, pos)
+    pos = AppendHexCRC(msg, pos, crc_login)
+    msg{pos} = 10; pos++
+
+    new res = SocketOpen("galileosky.ats.layrz.dev", 20505, 15000, 0, 0)
+    
+    if (res == 1) {
+        new bSent = 0
+        SocketSend(msg, pos, bSent, 10000)
+        
+        new loop_sync = 1
+        while(loop_sync) {
+            new resp{1024} 
+            new bRcvd = 0
+            new status = SocketRecv(resp, 1023, bRcvd, 15000)
+            
+            if (status > 0 && bRcvd > 5) {
+                new last_semicolon = -1
+                for (new i = bRcvd - 1; i >= 0; i--) {
+                    if (resp{i} == 59) { last_semicolon = i; break; }
+                }
+
+                if (last_semicolon != -1) {
+                    new token{64}
+                    new t_pos = 0
+                    new token_count = 0
+                    new block_cards = 0
+                    new has_next = 0
+
+                    for (new i = 0; i <= last_semicolon; i++) {
+                        if (resp{i} == 59 || i == last_semicolon) {
+                            if (token_count == 0) {
+                                block_cards = AsciiToInt(token, t_pos)
+                            } else if (token_count <= block_cards) {
+                                // 3. ESCRITURA CON DIAGNÓSTICO
+                                token{t_pos} = 13; t_pos++
+                                token{t_pos} = 10; t_pos++
+                                
+                                // Offset -1 para append
+                                new w_res = FileWrite(fileName, token, t_pos, -1)
+                                if (w_res <= 0) {
+                                    Diagnostics("! Error escribiendo llave %d", total_received)
+                                }
+                                
+                                total_received++
+                            } else {
+                                has_next = AsciiToInt(token, t_pos)
+                            }
+                            t_pos = 0 
+                            token_count++
+                        } else {
+                            token{t_pos} = resp{i}
+                            t_pos++
+                        }
+                    }
+
+                    // Respuesta OK
+                    new ack{20}
+                    ack{0} = 'O'; ack{1} = 'K'; ack{2} = ';';
+                    new ack_pos = AppendHexCRC(ack, 3, CalculeCRC16_X25(ack, 3))
+                    ack{ack_pos} = 10; ack_pos++
+                    SocketSend(ack, ack_pos, bSent, 5000)
+                    
+                    if (has_next == 0) loop_sync = 0 
+                }
+            } else { loop_sync = 0 }
+        }
+        
+        // Cierre END
+        new end_msg{20}
+        end_msg{0} = 'E'; end_msg{1} = 'N'; end_msg{2} = 'D'; end_msg{3} = ';';
+        new end_pos = AppendHexCRC(end_msg, 4, CalculeCRC16_X25(end_msg, 4))
+        end_msg{end_pos} = 10; end_pos++
+        SocketSend(end_msg, end_pos, bSent, 5000)
+        
+        Diagnostics("Sync terminada. Llaves: %d. Size: %d", total_received, FileSize(fileName))
+        SocketClose()
+    }
+}
+
+// --- FUNCIONES (Sin cambios) ---
+AsciiToInt(buffer{}, len) {
+    new val = 0
+    for (new i = 0; i < len; i++) {
+        new c = buffer{i}
+        if (c >= 48 && c <= 57) val = (val * 10) + (c - 48)
+    }
+    return val
+}
+
+AppendHexCRC(buffer{}, start_pos, crc_val) {
+    new hex_t[] = "0123456789ABCDEF"
+    buffer{start_pos} = hex_t{(crc_val >> 12) & 0x0F}
+    buffer{start_pos+1} = hex_t{(crc_val >> 8) & 0x0F}
+    buffer{start_pos+2} = hex_t{(crc_val >> 4) & 0x0F}
+    buffer{start_pos+3} = hex_t{crc_val & 0x0F}
+    return start_pos + 4
+}
+
+CalculeCRC16_X25(data{}, len) {
+    new crc = 0xFFFF 
+    for (new i = 0; i < len; i++) {
+        new byte = data{i}
+        for (new bit = 0; bit < 8; bit++) {
+            new bit_in = ((crc >> 15) & 1) ^ ((byte >> bit) & 1)
+            crc = (crc << 1) & 0xFFFF
+            if (bit_in) crc ^= 0x1021 
+        }
+    }
+    return (reverse_16bits(crc) ^ 0xFFFF) & 0xFFFF
+}
+
+reverse_16bits(x) {
+    new res = 0
+    for (new i = 0; i < 16; i++) {
+        res = (res << 1) | (x & 1)
+        x >>= 1
+    }
+    return res & 0xFFFF
+}

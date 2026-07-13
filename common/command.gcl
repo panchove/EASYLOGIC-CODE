@@ -1,0 +1,139 @@
+const EOL               = '\0'                  //Determina el fin del string
+const SIZE_BUFFER       =   64                  //64 * 4 = 256 Bytes
+const LEN_BUFFER        =   256                 //64 * 4 = 256 Bytes
+const SIZE_TOKEN        =   4                   //4 * 4 = 16 bytes
+
+//
+main()
+{
+
+    ExecCommand("ARCHIVESTAT")
+
+    new buffer[SIZE_BUFFER]
+
+    GetBinaryDataFromCommand(buffer, LEN_BUFFER)
+
+    // Post diagnostic message
+    Diagnostics("Buffer Command Result => %s", buffer)
+
+    //Parser
+    new filler[SIZE_TOKEN]
+    new token_a[SIZE_TOKEN]
+    new token_b[SIZE_TOKEN]
+    new token_c[SIZE_TOKEN]
+    new token_d[SIZE_TOKEN]
+
+    Parser(buffer, ':', filler)
+    Parser(buffer, ',', token_a)
+    Parser(buffer, ',', token_b)
+    Parser(buffer, ',', token_c)
+    Parser(buffer, ',', token_d)
+
+    Diagnostics("      Archive Scanning => %s", token_a)
+    Diagnostics(" Total Points Recorded => %s", token_b)
+    Diagnostics("Points Sent 1st Server => %s", token_c)
+    Diagnostics("Points Sent 2nd Server => %s", token_d)
+
+    SetVar(AS_SCAN, atoi(token_a))
+    SetVar(AS_POINTS, atoi(token_b))
+    SetVar(AS_SERVER1, atoi(token_c))
+    SetVar(AS_SERVER2, atoi(token_d))
+
+}
+// LenStr(in buffer) -> len
+// Devuelve la longitud de un string 
+// El string siempre termina con '\0'
+// =================================
+LenStr( buffer{} )
+{
+    new count = 0
+    while (buffer{count} != EOL)
+        count++
+    return count
+}
+// SubStr(in buffer, in pos) -> string
+// Devuelve la subcadena hasta
+// la posicion especificada
+// =============================
+SubStr( buffer{}, pos )
+{
+    new count = 0
+    new chain[SIZE_BUFFER]        //64*4 = 256 Bytes
+    while(count < pos && buffer{count} != EOL)
+    {
+        chain{count} = buffer{count}
+        count++
+    }
+    chain{count}=EOL
+    return chain
+}
+// PosChar(in buffer, int value) -> pos
+// Determina la n-va posicion de un char dentro del string
+// =======================================================
+PosChar( buffer{}, value )
+{
+    new pos = 0
+    while( buffer{pos} != EOL){
+        if(buffer{pos} == value)
+            break
+        pos++
+    }
+    return pos
+}
+// Parser(in/out buffer, in cut_in, out token ) -> void
+// Token a devolver 
+//=====================================================
+Parser( buffer{}, cut_in, token{} )
+{
+    new pos = 0
+    while( buffer{pos} != EOL )
+    {
+        if( buffer{pos} == cut_in )
+            break
+        token{pos} = buffer{pos}
+        pos++
+    }
+    // Se empieza a copiar a partir del cut_in 
+    // sin agregar este cut_in
+    new new_pos = PosChar( buffer, cut_in )    
+    if (new_pos > 0)
+        new_pos++
+
+    new old_pos = 0
+    while (buffer{new_pos} != EOL)
+    {
+        //El cutin no se agrega
+        buffer{old_pos} = buffer{new_pos}
+        old_pos++
+        new_pos++
+    }
+    buffer{old_pos} = EOL
+    token{pos} = EOL
+    return
+}
+// atoi( buffer ) -> int
+// Convierte una cadena int to int
+// *******************************
+atoi( buffer{} ) 
+{ 
+    // Initialize a variable 
+    new sign = '+'
+    new num = 0
+    new n = LenStr(buffer) 
+  
+    // Iterate till length of the string 
+    for(new i = 0; i < n; i++)
+    {
+        // Ignore Sign
+        if( ( buffer{i} == '+' ) || ( buffer{i} == '-' ) )
+        {
+            sign = buffer{i}
+            i++
+        }
+        // Subtract 48 from the current digit 
+        num = num * 10 + ( buffer{i} - '0' )
+    }
+    if(sign=='-')
+        num = -1 * num 
+    return num
+} 

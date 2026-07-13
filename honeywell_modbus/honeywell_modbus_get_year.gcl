@@ -1,0 +1,95 @@
+// =========================================================
+//                  CONFIGURACIÓN DE CONSTANTES
+// =========================================================
+const SERIAL_PORT_INDEX = 0 // RS-232 (Ajuste a 0 si es RS232-0)
+const BAUD_RATE = 19200 
+const PARITY= 1 // 1 = ODD Parity (Requerido por CIU Plus)
+const STOP_BITS = 0 // 0 = 1 Stop Bit
+
+const CIU_PLUS_ADDR = 41// Dirección RTU del CIU Plus
+const MODBUS_FUNC_READ= 0x03// Función: Read Holding Registers
+
+// Buffer de comunicación y RTC Fijo
+const BUF_SIZE = 256
+new rx_buf{BUF_SIZE} 
+new tx_buf{8} 
+
+const YEAR_ADDR = 521 // Dirección fija del Año (Length=1)
+const EXPECTED_BYTES= 7 // Trama de respuesta: 3 (Header) + 2 (Data) + 2 (CRC)
+
+
+// =========================================================
+// FUNCIÓN DE PRUEBA MÍNIMA
+// =========================================================
+main()
+{
+    new res_init = 0
+    new bytes_read = 0
+    new year_raw = 0
+    new i = 0
+    new temp_byte = 0
+    new modbus_crc_calc = 0
+    new modbus_crc_read = 0
+    
+    Diagnostics("[INFO] Iniciando lectura de año RTC por Modbus...")
+    res_init = PortInit(SERIAL_PORT_INDEX, BAUD_RATE, BUF_SIZE, STOP_BITS, PARITY)
+    Diagnostics("[DEBUG] PortInit: res_init=%d", res_init)
+    if (res_init != 1)
+    {
+        Diagnostics("[ERROR] Fallo al inicializar el puerto serial.")
+        return
+    }
+    Diagnostics("[INFO] Puerto serial inicializado correctamente. Enviando solicitud de Año...")
+
+    Diagnostics("[DEBUG] Construyendo solicitud Modbus para año...")
+    tx_buf{0} = CIU_PLUS_ADDR
+    tx_buf{1} = MODBUS_FUNC_READ
+    tx_buf{2} = (YEAR_ADDR >> 8) & 0xFF
+    tx_buf{3} = YEAR_ADDR & 0xFF
+    tx_buf{4} = 0x00
+    tx_buf{5} = 0x01
+    modbus_crc_calc = CRC16(tx_buf, 6)
+    tx_buf{6} = modbus_crc_calc & 0xFF
+    tx_buf{7} = (modbus_crc_calc >> 8) & 0xFF
+    Diagnostics("[DEBUG] Solicitud construida: %x %x %x %x %x %x %x %x", tx_buf{0}, tx_buf{1}, tx_buf{2}, tx_buf{3}, tx_buf{4}, tx_buf{5}, tx_buf{6}, tx_buf{7})
+    
+    Diagnostics("[INFO] Enviando solicitud Modbus...")
+    PortWrite(SERIAL_PORT_INDEX, tx_buf, 8)
+    Diagnostics("[DEBUG] Esperando respuesta del CIU Plus...")
+    Delay(1000)
+    
+    Diagnostics("[INFO] Leyendo respuesta Modbus (%d bytes esperados)...", EXPECTED_BYTES)
+    for(i=0; i < EXPECTED_BYTES; i++)
+    {
+        if (PortRead(SERIAL_PORT_INDEX, temp_byte, 50))
+        {
+            rx_buf{bytes_read} = temp_byte
+            Diagnostics("[DEBUG] Byte recibido [%d]: %02X", bytes_read, temp_byte)
+            bytes_read++
+        }
+        else
+        {
+            Diagnostics("[ERROR] Timeout en el byte %d.", bytes_read)
+            return
+        }
+    }
+    
+    Diagnostics("[INFO] Validando respuesta recibida...")
+    if (bytes_read != EXPECTED_BYTES)
+    {
+        Diagnostics("[ERROR] Recibidos %d bytes, se esperaban %d.", bytes_read, EXPECTED_BYTES)
+        return
+    }
+    modbus_crc_calc = CRC16(rx_buf, bytes_read - 2)
+    modbus_crc_read = rx_buf{bytes_read - 2} | (rx_buf{bytes_read - 1} << 8)
+    Diagnostics("[DEBUG] CRC calculado: 0x%X, CRC recibido: 0x%X", modbus_crc_calc, modbus_crc_read)
+    if (modbus_crc_calc == modbus_crc_read)
+    {
+        year_raw = getIntFromBuf(rx_buf, 3)
+        Diagnostics("[INFO] Lectura Modbus exitosa. Año leído: %d", year_raw)
+    }
+    else
+    {
+        Diagnostics("[ERROR] Fallo de CRC. Calculado: 0x%X, Leído: 0x%X", modbus_crc_calc, modbus_crc_read)
+    }
+}

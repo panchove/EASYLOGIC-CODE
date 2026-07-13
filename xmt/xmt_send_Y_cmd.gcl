@@ -1,0 +1,737 @@
+//Definiciones varias
+//===================
+const EOL                      = '\0'                //Determina el fin del string
+const ZERO_CHAR                = '0'
+
+const PORT_RS485               = 2                   //Puerto a leer
+const PORT_BAUDS               = 9600                //Baudios
+const PORT_READ_TIMEOUT        = 3000                //Timeout para esperar respuesta de la sonda
+const PORT_BUFFER_SIZE         = 512                 //Tamaño del buffer
+
+const CMD_TAG_USER_ARRAY       = 0x6A                //Puntero al tag array del device
+const DATA_UNIVERSAL_STRUC     = 0x7F                //Data type - universal structure
+
+const DATA_US_NUMBERS          = 0x01                //Numerico
+const DATA_US_STRING           = 0x00                //Cadena
+
+const DATA_US_SIZE_0           = 0x00                //0 Byte
+const DATA_US_SIZE_1           = 0x01                //1 Byte
+const DATA_US_SIZE_2           = 0x02                //2 Bytes
+const DATA_US_SIZE_4           = 0x04                //4 Bytes
+const DATA_US_SIZE_8           = 0x08                //8 Bytes
+
+const CR                       = 0x0D                //Return
+const LF                       = 0x0A                //Line Feed
+const MAX_LEN_LINE             = 64                  //64 * 4 = 256 Bytes
+
+const MAX_TOKENS               = 3
+const MAX_VARS                 = 5
+const MAX_VARS_SIZE            = 4                   //4 Bytes
+const MARK_SPECIAL_GROUP       = 0xFF
+
+const INT_MIN                  = -2147483648
+const INT_MAX                  =  2147483647
+
+//==================
+// Logica principal
+//==================
+main()
+{
+    Delay(3000)
+
+    // Se arma el comando Y
+    // ====================
+    // SET_DENSITY_SETUP 20129,-76183,+1518174
+    //
+    new cmd_result[MAX_LEN_LINE]
+    CreateCommandY(GetVar(SONDA), GetVar(DENSITY_A), GetVar(DENSITY_B), cmd_result)
+
+    new bOK = PortInit(PORT_RS485, PORT_BAUDS, PORT_BUFFER_SIZE)
+    if (bOK == 0) //Fail
+    {
+        Diagnostics( "ERROR => Se encontro un problema al inicializar el puerto RS485" )
+        return 
+    }
+    Diagnostics( "Se ha inicializado el puerto RS485" )
+    Diagnostics( "Enviando el comando Y => %s", cmd_result )
+
+    bOK = PortWrite(PORT_RS485, cmd_result, LenStr(cmd_result))
+    if(!bOK) //Fail
+    {
+        new pos = LenStr(cmd_result) - 1
+        Diagnostics("ERROR => La sonda %s no pudo procesar el comando.", SubStr(cmd_result, pos))
+        return
+    }
+
+    // Respuesta del la SONDA
+    // ======================
+    new response[MAX_LEN_LINE]
+    ReadDevice(PORT_RS485, PORT_READ_TIMEOUT, response)
+    Diagnostics("Respuesta al comando %s ==> %s", cmd_result, response)
+
+    // Preparamos el str para el TagArray
+    // =====================================
+    new tag_array[MAX_VARS]
+
+    // Tags (solo usaremos sonda, density_a, density_b)
+    // ==================================================
+    new tag_sonda = 0
+    new tag_a = 0
+    new tag_b = 0
+    new tag_checksum = 0
+
+    // Parseamos el response
+    // =====================
+    new opcion = 0
+    while (opcion < MAX_TOKENS)
+    {
+        new token[MAX_LEN_LINE]
+        if(opcion == 0)
+            Parser(response,'=', token)
+        else
+            Parser(response,'=', token)
+
+        new token_def[MAX_LEN_LINE]
+        FormatNumberStr(token, 5, 3, 0, token_def)
+
+        switch(opcion) 
+        {
+            case 0:
+                tag_sonda = atoi(token)
+            case 1:
+                tag_a = atoi(token_def)
+            case 2:
+                tag_b = atoi(token_def)
+            case 3:
+                tag_checksum = atoi(token)
+        }
+        Diagnostics("Token => %s", token)
+        //Siguiente opcion
+        opcion++ 
+    } //while  MAX_TOKENS
+
+    Diagnostics("Valor a = %d y b = %d", tag_a, tag_b)
+
+    // Convertimos a Little-Endian
+    // antes de enviarlo al TagArray
+    // =============================    
+    tag_array[0] = ConvertLE(tag_sonda)
+    tag_array[1] = ConvertLE(tag_a)
+    tag_array[2] = ConvertLE(tag_b)
+    tag_array[3] = 0
+    tag_array[4] = 0
+
+    // Convert to Universal Descriptor
+    // ===============================
+    new tag_array_descriptor{MAX_LEN_LINE}
+    new tag_array_descriptor_len = ConvertToUniversalDescriptor(tag_array, MARK_SPECIAL_GROUP, MAX_VARS * MAX_VARS_SIZE, tag_array_descriptor)
+
+    Diagnostics("Array Descriptor Len =>> %d", tag_array_descriptor_len)
+    DiagnosticsHex(tag_array_descriptor)
+     
+    // Se envia como TAG
+    // =================
+    new res = TagWriteArray( CMD_TAG_USER_ARRAY, tag_array_descriptor_len, tag_array_descriptor )    
+}
+
+// CreateCommandY(t_sonda, t_density_a, t_density_b, cmd_result{})
+// Se crea el comando Y a partir de los parametros
+//
+//      t_sonda ->  id de la sonda
+//  t_density_a ->  Valor para la densidad a
+//  t_density_b ->  Valor para la densidad b
+//  cmd_result  ->  Devuelve el comando completo
+//
+CreateCommandY(t_sonda, t_density_a, t_density_b, cmd_result{})
+{
+    // String(32 bytes)
+    // ================
+    new s_sonda[8]
+    new s_density_a[8]
+    new s_density_b[8]
+
+    // Convertimos a String
+    // ==================================
+    itoa(t_sonda, s_sonda)
+    InsertDecimalStr(t_density_a, 3, s_density_a)
+    InsertDecimalStr(t_density_b, 3, s_density_b)
+
+    // Ajustamos los ceros a la izquierda
+    // ==================================
+    FormatNumberStr(s_density_a, 5, 3, 1, s_density_a)
+    FormatNumberStr(s_density_b, 5, 3, 1, s_density_b)
+
+    // Se arma el comando Y
+    new cmd_config[MAX_LEN_LINE]
+    ConcatStr("Y",s_sonda, cmd_config)
+    ConcatStr(cmd_config,"=", cmd_config)
+    ConcatStr(cmd_config,s_density_a, cmd_config)
+    ConcatStr(cmd_config,"=", cmd_config)
+    ConcatStr(cmd_config,s_density_b, cmd_config)
+    ConcatStr(cmd_config,"=", cmd_config)
+
+    AddChecksumAndReturn(cmd_config, cmd_result)
+}
+
+// ReadDevice(port_read, port_timeout, response) -> void
+// Devuelve la respuesta del dispositivo en un str lineal sin CRLF
+//
+//    port_read --> Puerto a leer
+// port_timeout --> Tiempo de espera por datos
+//     response --> La cadena con los datos
+//
+// Retorna
+//          int --> Numero de bytes devueltos
+// ===============================================================
+ReadDevice(port_read, port_timeout, response{})
+{
+    new value = 0
+    new count = 0
+
+    // Mientas haya datos en el str del puerto
+    while(PortRead(port_read, value, port_timeout))
+    {
+        //Ignoramos CRLF
+        if (!(value == CR || value == LF))
+        {
+            response{count} = value
+            count++
+        }
+    }
+    response{count} = EOL
+
+    Diagnostics("ReadDevice() => %s", response)
+    return LenStr(response)
+}
+
+// MakeDescriptor(numbers, count, size) -> int 
+// Generating a descriptor for a user array parameters group of the universal structure
+//
+//  numbers --> flag of a numeric data type (=1 - numbers, =0 - string)
+//    count --> amount of elements: length in bytes (0 to 127) for a string, 1 to 8 for numbers
+//     size --> memory size for a number: 0, 1, 2, 4 or 8 (not taken into account for string data type) 
+// Return 
+//      int --> a byte descriptor
+// ====================================================================================================
+MakeDescriptor(numbers, count, size)
+{
+    const MAX_SYMBOLS = 127
+    const MAX_NUMBERS = 8
+    if (numbers)
+    {    
+        if (count > MAX_NUMBERS)
+            count = MAX_NUMBERS
+
+        if (count < 1)
+            count = 1
+
+        if (size < 0)
+        size = 0
+
+        if (size == 3)
+            size = 4
+
+        if (((size > 4) && (size < 8)) || (size > 8))
+            size = 8
+    }
+    else
+    {
+        if (count > MAX_SYMBOLS)
+            count = MAX_SYMBOLS
+
+        if (count < 0)
+            count = 0
+    }
+
+    return ((numbers == 0) << 7) + (numbers ? ((count - 1) << 4) + size : count)
+}
+// ConvertToUniversalDescriptor(tag_array_str, tag_array_size, result) -> int
+//    tag_array_str --> el str que contiene los valores de cada una de las sondas
+//   tag_array_size --> el tamaño del array
+//           result --> el str de retorno que contiene el descriptor universal
+// Return
+//              int --> Len descriptor
+// ==============================================================================
+ConvertToUniversalDescriptor(const tag_array_str{}, groups, tag_array_size, result{})
+{
+    new i=0
+    new total = 0
+    result{i++} = DATA_UNIVERSAL_STRUC
+
+    new group[1]
+    group[0] = groups
+
+    //Used for fueling
+    result{i++} = MakeDescriptor(DATA_US_NUMBERS, 7, DATA_US_SIZE_0)
+    result{i++} = MakeDescriptor(DATA_US_NUMBERS, 2, DATA_US_SIZE_0)
+    result{i++} = MakeDescriptor(DATA_US_NUMBERS, 4, DATA_US_SIZE_0)
+
+    //Special Group
+    result{i++} = MakeDescriptor(DATA_US_NUMBERS, 1, DATA_US_SIZE_1)
+    result{i++} = group{3}
+
+    //Status Command
+    result{i++} = MakeDescriptor(DATA_US_NUMBERS, 1, DATA_US_SIZE_1)
+    result{i++} = 0x01
+
+    for(new j = 0; j < tag_array_size; j++)
+    {
+        // Valor de un nueva SONDA cada 16 bytes
+        // =====================================
+        if ((j % (MAX_VARS*MAX_VARS_SIZE)) == 0)
+        {
+            result{i++} = MakeDescriptor(DATA_US_NUMBERS, MAX_VARS, DATA_US_SIZE_4)
+        }
+        //Diagnostics("Value i=%d, Value j=%d =>  %x", i, j, tag_array_str{j} )
+        result{i++} = tag_array_str{j}
+    }
+     
+    total = i
+    return total
+}
+
+// addChecksumAndReturn(str, result) -> int
+//      str --> La cadena original terminada en EOL
+//   result --> El str con el resultado de agregar el CHECKSUM, CR y EOL
+// Retorna
+//      int --> La longitud de la nueva cadena
+// =====================================================================
+AddChecksumAndReturn(str{}, result{}) 
+{
+    new chk = CalculateChecksum255(str)
+    new checksum[5]  //20 chars
+
+    //Concatenamos el CHK
+    itoa(chk, checksum)
+    ConcatStr(str, checksum, result)
+
+    new len = LenStr(result)
+
+    result{len++} = CR
+    result{len++} = EOL
+
+    return LenStr(result)
+}
+
+// ==================================================================
+// >>>>>>>>>>>>>>>>>>>> MANEJO DE STRINGS <<<<<<<<<<<<<<<<<<<<<<<<<<<
+// ================================================================== 
+
+// FormatNumberStr(const str{}, npadr, npadr, result)
+// Da formato a una str numerica con o sin decimales
+//
+//          str --> La cadena original terminada en EOL
+//         npad --> numero de caracteres a rellenar a la izquierda
+//         npad --> numero de caracteres a rellenar a la derecha
+//  use_decimal --> 1 = agrega punto decimal a la cadena
+//       result --> El str con el resultado de agregar el CHECKSUM, CR y EOL
+//
+// Retorna
+//      int --> La longitud de la nueva cadena
+// =====================================================================
+FormatNumberStr(const str{}, npadl, npadr, use_decimal, result{})
+{
+    new signo = 1
+    new entero = 0
+    new decimal = 0
+    new factor = 1
+    new i = 0
+
+    // Verificar el signo
+    if (str{0} == '+' || str{0} == '-') 
+    {
+        if (str{0} == '-') 
+        {
+            signo = -1
+        }
+        i++
+    }
+
+    // Leer la parte entera
+    while (str{i} != '.' && str{i} != EOL) {
+        entero = entero * 10 + (str{i} - ZERO_CHAR)
+        i++
+    }
+
+    while(str{i} != EOL)
+    {
+        if (str{i} == '.') 
+        {
+            i++;
+        }
+        decimal = decimal * 10 + (str{i} - ZERO_CHAR)
+        i++;
+    }
+
+    //Convert to String
+    new n1[5]
+    new n2[5]
+
+    itoa(entero, n1)
+    itoa(decimal, n2)
+    //
+
+    new strEntero[5] //20 chars
+    PadLstr(n1, npadl, "0", strEntero)
+
+    new strDecimal[5] //20 chars
+    PadRstr(n2, npadr, "0", strDecimal)
+
+    //Concatenamos todo
+    new temp[MAX_LEN_LINE]
+    if(signo == -1)
+    {
+        ConcatStr("-", strEntero, temp)
+    } else {
+        ConcatStr("+", strEntero, temp)
+    }
+    
+    if (use_decimal == 1)
+        ConcatStr(temp, ".", temp)
+
+    ConcatStr(temp, strDecimal, result)
+
+    return LenStr(result)
+}
+
+// CopyStr(source, target, count) -> int
+// Copia la cadena en otra
+// =====================================
+CopyStr(source{}, target{}, count)
+{
+    new i = 0 
+
+    while(i < count)
+    {
+        target{i} = source{i}
+        i++
+    }
+    target{i} = EOL
+    return LenStr(target)
+}
+
+// PadLStr(str, width, padChar, result) -> int
+// rellena con caracteres a la izquierda
+// =====================================
+PadLstr(str{}, width, padChar{}, result{}) {
+    new strLength = 0
+
+    // Calcular la longitud de la str
+    while (str{strLength} != EOL) {
+        strLength++
+    }
+
+    new padding = width - strLength;
+
+    if (padding <= 0) {
+        CopyStr(str, result, LenStr(str))
+        return LenStr(str)
+    }
+
+    new i, j;
+
+    // Desplazar los caracteres hacia la derecha
+    for (i = strLength; i >= 0; i--) {
+        result{i + padding} = str{i}
+    }
+
+    // Agregar los caracteres de relleno al principio de la cadena
+    for (j = 0; j < padding; j++) {
+        result{j} = padChar{0}
+    }
+    return LenStr(result)
+}
+
+// PadRStr(str, width, padChar, result) -> int
+// rellena con caracteres a la derecha
+// ===========================================
+PadRstr(str{}, width, padChar{}, result{}) {
+    new strLength = LenStr(str)
+    new padding = width - strLength
+
+    if (padding <= 0) {
+        for (new i = 0; i <= strLength; i++) {
+            result{i} = str{i}
+        }
+        CopyStr(str, result, LenStr(str))
+        return LenStr(str)        
+    }
+
+    new i
+    for (i = 0; i < strLength; i++) {
+        result{i} = str{i}
+    }
+
+    for (i = strLength; i < width; i++) {
+        result{i} = padChar{0}
+    }
+
+    result{width} = EOL
+    return  LenStr(result)
+}
+
+// LenStr(in str) -> int
+// Devuelve la longitud de un string 
+// El string siempre termina con EOL
+// =================================
+LenStr(str{})
+{
+    new count = 0
+    while (str{count} != EOL)
+        count++
+    return count
+}
+
+// SubStr(in str, in pos) -> string
+// Devuelve la subcadena hasta
+// la posicion especificada
+// ===================================
+SubStr(str{}, pos)
+{
+    new count = 0
+    new token[MAX_LEN_LINE] 
+
+    while(count < pos && str{count} != EOL)
+    {
+        token{count} = str{count}
+        count++
+    }
+    token{count}=EOL
+    return token
+}
+
+// PosChar(in str, int value) -> int
+// Determina la n-va posicion de un char dentro del string
+// =======================================================
+PosChar(str{}, value)
+{
+    new pos = 0
+    while( str{pos} != EOL){
+        if(str{pos} == value)
+            break
+        pos++
+    }
+    return pos
+}
+
+// Parser(str, cutIn, token) -> int
+//        str --> la cadena a parsear
+//      cutIn --> Cortador
+//      token --> token generado
+// Retorna
+//        int --> Longitud del token
+//=====================================================
+Parser(str{}, cutIn, token{})
+{
+    new pos = 0
+
+    while( str{pos} != EOL )
+    {
+        if( str{pos} == cutIn )
+            break
+        token{pos} = str{pos}
+        pos++
+    }
+    // Se empieza a copiar a partir del cut_in 
+    // sin agregar este cut in
+    new new_pos = PosChar(str, cutIn)
+    if (new_pos > 0)
+        new_pos++
+
+    new old_pos = 0
+    while (str{new_pos} != EOL)
+    {
+        //El cutIn no se agrega
+        str{old_pos} = str{new_pos}
+        old_pos++
+        new_pos++
+    }
+    str{old_pos} = EOL
+    token{pos} = EOL
+
+    return LenStr(token)
+}
+
+// ReverseStr(str) -> int
+// Reversa un string
+//
+//     str --> La cadena reversada
+//
+// Retorna
+//     int --> Longitud de la cadena
+// ====================================
+ReverseStr(str{}) 
+{
+    new start = 0
+    new end = LenStr(str) - 1
+
+    while (start < end) {
+        new temp{1}
+        temp{0} = str{start}
+        str{start} = str{end}
+        str{end} = temp{0}
+        start++
+        end--
+    }
+    return LenStr(str)
+}
+
+// ConcatStr(str1, str2, result) -> int
+// Concatena dos strings
+// ====================================
+ConcatStr(str1{}, str2{}, result{}) 
+{
+    new i = 0
+    new j = 0
+
+    // Copia la primera cadena 
+    // en el resultado
+    while (str1{i} != EOL) {
+        result{i} = str1{i}
+        i++
+    }
+
+    // Concatena la segunda cadena
+    // al final del resultado
+    while (str2{j} != EOL) {
+        result{i} = str2{j}
+        i++
+        j++
+    }
+
+    // Agrega el caracter nulo 
+    // al final del resultado
+    result{i} = EOL
+
+    return LenStr(result)
+}
+
+// ==================================================================
+// >>>>> CONVERSION OF SIGNED INTEGER NUMBERS AND FLOAT NUMBERS <<<<<
+// ================================================================== 
+
+// atoi(str) -> int
+// Convierte una cadena numerica a entero con signo
+// ================================================
+atoi(str{}) {
+    new result = 0;
+    new sign = 1;
+    new idx = 0;
+
+    if (str{0} == '-') {
+        sign = -1;
+        idx++;
+    }
+
+    if (str{0} == '+') {
+        sign = 1;
+        idx++;
+    }
+
+    while (str{idx} != EOL) {
+        if (str{idx} != '.') 
+        {
+            result = result * 10 + (str{idx} - ZERO_CHAR);
+        }
+        idx++;
+    }
+
+    return result * sign;
+}
+
+// itoa(num, result) -> int
+// Convierte un entero de 4 bytes a string
+// =======================================
+itoa(num, result{}) 
+{
+    new i = 0
+    new isNegative = 0
+
+    if (num == 0) {
+        result{i++} = ZERO_CHAR
+        result{i} = EOL
+        return LenStr(result);
+    }
+
+    if (num < 0) {
+        isNegative = 1
+        num = -num
+    }
+
+    while (num != 0) {
+        new rem = num % 10
+        result{i++} = rem + ZERO_CHAR
+        num = num / 10
+    }
+
+    if (isNegative)
+        result{i++} = '-'
+
+    result{i} = EOL
+    ReverseStr(result, i)
+    return LenStr(result)
+}
+
+// ConvertLE() -> int
+// Convierte un Int 4 bytes
+// a Little-Endian
+// ========================
+ConvertLE(value)
+{
+  new num[1]
+  num[0] = value
+  return num{0} | (num{1}<<8) | (num{2}<<16) | (num{3}<<24);
+}
+
+// ConvertBE() -> int
+// Convierte un int 4 bytes 
+// a Big-Endian
+// ========================
+ConvertBE(value) {
+    new result = 0;
+    result |= (value & 0xFF) << 24;
+    result |= (value & 0xFF00) << 8;
+    result |= (value & 0xFF0000) >> 8;
+    result |= (value & 0xFF000000) >> 24;
+    return result;
+}
+
+// CalculateChecksum255(str) -> int
+// Calcula el checksum de una cadena
+// =================================
+CalculateChecksum255(str{}) 
+{
+    new checksum = 0;
+    new i = 0;
+
+    while (str{i} != EOL) {
+        checksum += str{i};
+        i++;
+    }
+    return checksum % 255;
+}
+// InsertDecimalStr()
+// Agrega un punto decimal a la cadena
+// en la posicion indicada
+// ===================================
+InsertDecimalStr(num, decimalPos, result{}) 
+{
+    new i = 0
+    new j = 0
+    new temp[MAX_LEN_LINE]
+
+    itoa(num, temp)
+    ReverseStr(temp)
+
+    for(i=0; i < LenStr(temp); i++)
+        if (i == decimalPos )
+        {            
+            result{j++} = '.'
+            result{j++} = temp{i}
+        }
+        else
+            result{j++} = temp{i}
+
+    result{j++} = EOL
+    ReverseStr(result)
+}

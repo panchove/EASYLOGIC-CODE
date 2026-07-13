@@ -1,0 +1,83 @@
+main()
+{
+    Delay(2000)    
+    new FILENAME_COUNTER[]  = "mi_contador.txt"
+    new ticket              = GetVar(CONTADOR_VALUE) //Sera el ultimo ticket generado + 1
+
+    if (FileExistCounter(FILENAME_COUNTER) == 1)
+    {
+        FileWriteCounter(FILENAME_COUNTER, ticket)
+        SavePoint()
+        ticket = FileReadCounter(FILENAME_COUNTER)
+    } 
+    else
+    {
+        FileCreateCounter(FILENAME_COUNTER)
+    }
+
+    new cycle = 0 
+    while (cycle < 10)
+    {
+        Diagnostics("Ciclo: %d => Archivo %s existe => %d => valor del ticket a guardar %d", cycle, FILENAME_COUNTER, FileExistCounter(FILENAME_COUNTER), ticket )
+
+        //Persistimos el contador
+        if (FileWriteCounter(FILENAME_COUNTER, ticket) == -1)
+        {
+            Diagnostics("Ciclo: %d => Error al persistir el ticket %d en el archivo %s", cycle, ticket, FILENAME_COUNTER)
+        }
+        SavePoint()
+
+        ticket = FileReadCounter(FILENAME_COUNTER)
+        Diagnostics("Ciclo: %d => Contenido del archivo %s: valor del ticket leido -> %d", cycle, FILENAME_COUNTER, ticket)
+        // Se incrementan los tickets        
+        ticket += 100
+        cycle++
+    }
+    return 0;
+}
+
+//Crea un archivo contador
+FileCreateCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return 1
+    return 0
+}
+//Escribe el nuevo valor del contador
+FileWriteCounter(file_name{}, value)
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = value
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return value
+    return -1
+}
+
+//Devuelve el valor actual de contador
+FileReadCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new read_bytes = FileRead(file_name, data_buffer, 4, start_pos)
+    if (read_bytes == 4)
+        return data_buffer[0]
+    return -1
+}
+
+//Comprueba si existe el contador persistente
+FileExistCounter(file_name{})
+{
+    new file_size = FileSize(file_name); //Trata de abrir el archivo
+    if (file_size == -1)
+    {
+        return 0 //Fail
+    }
+    return 1 //Exist
+}

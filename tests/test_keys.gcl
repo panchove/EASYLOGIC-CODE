@@ -1,0 +1,260 @@
+// --- PROTOTIPOS (FORWARDS) ---
+forward CalculeCRC16_X25(data{}, len)
+forward reverse_16bits(x)
+forward AppendHexCRC(buffer{}, start_pos, crc_val)
+forward AsciiToInt(buffer{}, len)
+forward SyncLocalMemory(file{})
+forward ReadLineFromSD(file{}, buffer{}, start_pos)
+forward ExtractIDFromResponse(source{}, dest{})
+forward ParseIntFromResponse(buffer{})
+forward AppendStrings(dest{}, s1{}, s2{})
+forward AppendInt(dest{}, s1{}, val)
+forward RunCommand(cmd{}, reply_buf{}, max_len)
+forward StrLen(s{})
+forward Delkey(index)
+
+// --- GLOBALES ---
+new global_res{128}      
+new current_key_file{32} 
+new fileName[] = "/keys_received.txt"
+new gConnId;
+new gCmdNum;
+
+main() {
+    // 1. CAPTURAR IDENTIFICADORES DEL COMANDO (FLESPI/PLATAFORMA)
+    gConnId = GetVar(CONNECTION_ID)
+    gCmdNum = GetVar(COMMAND_NUMBER)
+
+    // 2. ENVIAR ACK INMEDIATO PARA EVITAR TIMEOUT EN FLESPI
+    new ackMsg{32} = "ACK: SYNC_START";
+    new dummyData{1}; 
+    SendAnswer(gConnId, gCmdNum, ackMsg, StrLen(ackMsg), dummyData, 0);
+
+    Diagnostics(">>> INICIO SYNC LAYRZ (ID: %d, Num: %d) <<<", gConnId, gCmdNum)
+    
+    new imei{16}, msg{512}, pos = 0, total_received = 0
+    GetIMEI(imei, 16)
+
+    // LOGIN AL SERVIDOR DE LLAVES
+    for (new i = 0; i < 15; i++) { msg{pos} = imei{i}; pos++; }
+    msg{pos} = 59; pos++ 
+    new crc_login = CalculeCRC16_X25(msg, pos)
+    pos = AppendHexCRC(msg, pos, crc_login)
+    msg{pos} = 10; pos++ 
+
+    new res = SocketOpen("galileosky.ats.layrz.dev", 20505, 15000, 0, 0)
+    
+    if (res == 1) {
+        FileDelete(fileName)
+        new bSent = 0
+        SocketSend(msg, pos, bSent, 10000)
+        
+        new loop_sync = 1
+        while(loop_sync) {
+            new resp{1024}, bRcvd = 0
+            new status = SocketRecv(resp, 1023, bRcvd, 10000)
+            
+            if (status > 0 && bRcvd > 5) {
+                new last_semicolon = -1
+                for (new i = bRcvd - 1; i >= 0; i--) {
+                    if (resp{i} == 59) { last_semicolon = i; break; }
+                }
+
+                if (last_semicolon != -1) {
+                    new token{64}, t_pos = 0, token_count = 0, block_cards = 0, has_next = 0
+                    for (new i = 0; i <= last_semicolon; i++) {
+                        if (resp{i} == 59 || i == last_semicolon) {
+                            if (token_count == 0) {
+                                block_cards = AsciiToInt(token, t_pos)
+                            } else if (token_count <= block_cards) {
+                                token{t_pos} = 13; t_pos++; token{t_pos} = 10; t_pos++
+                                FileWrite(fileName, token, t_pos, -1)
+                                total_received++
+                            } else {
+                                has_next = AsciiToInt(token, t_pos)
+                            }
+                            t_pos = 0; token_count++
+                        } else {
+                            token{t_pos} = resp{i}; t_pos++
+                        }
+                    }
+                    new ack{20} = "OK;"
+                    new ack_pos = AppendHexCRC(ack, 3, CalculeCRC16_X25(ack, 3))
+                    ack{ack_pos} = 10; ack_pos++; SocketSend(ack, ack_pos, bSent, 5000)
+                    if (has_next == 0) loop_sync = 0 
+                }
+            } else { loop_sync = 0 }
+            Delay(10)
+        }
+        SocketClose()
+        
+        if (total_received > 0) {
+            SyncLocalMemory(fileName)
+        } else {
+            Diagnostics("Aviso: No se recibieron llaves.")
+        }
+    } else {
+        Diagnostics("! Error: Socket inalcanzable")
+    }
+    
+    Diagnostics(">>> SCRIPT FINALIZADO (total: %d) <<<", total_received)
+    return 0 
+}
+
+// --- SINCRONIZACIÓN EN MEMORIA FLASH ---
+
+SyncLocalMemory(file{}) {
+    Diagnostics("--- FASE 1: LIMPIEZA MANUAL ---")
+    RunCommand("KEYCOUNT", global_res, 128)
+    new initial_count = ParseIntFromResponse(global_res)
+    Diagnostics("Llaves actuales: %d. Borrando...", initial_count)
+
+    for (new i = initial_count; i >= 1; i--) {
+        Delkey(i)
+        Delay(50) 
+    }
+
+    Diagnostics("--- FASE 2: CARGA A MEMORIA ---")
+    new file_pos = 0, total_size = FileSize(file)
+    while (file_pos < total_size) {
+        new read = ReadLineFromSD(file, current_key_file, file_pos)
+        if (read > 0 && StrLen(current_key_file) >= 2) {
+            new f_add{64}
+            AppendStrings(f_add, "ADDKEYINT ", current_key_file)
+            RunCommand(f_add, global_res, 128)
+            Delay(100) 
+        }
+        file_pos += read
+    }
+
+    Diagnostics("--- FASE 3: AUDITORIA FINAL ---")
+    RunCommand("KEYCOUNT", global_res, 128)
+    new total_real = ParseIntFromResponse(global_res)
+    Diagnostics("Sincronización completa. Llaves activas: %d", total_real)
+}
+
+Delkey(index) {
+    new cmd_del{32}
+    AppendInt(cmd_del, "DELKEYINT ", index)
+    RunCommand(cmd_del, global_res, 128)
+    Delay(200) // Reducido de 2000 a 200 para mayor fluidez
+    Diagnostics("Removed Key[%d] -> %s", index, global_res)
+}
+
+// --- UTILIDADES ---
+
+StrLen(s{}) {
+    new i = 0
+    while (s{i} != 0) i++
+    return i
+}
+
+RunCommand(cmd{}, reply_buf{}, max_len) {
+    for(new i=0; i<max_len; i++) reply_buf{i} = 0
+    ExecCommand(cmd)
+    Delay(350) 
+    return GetBinaryDataFromCommand(reply_buf, max_len)
+}
+
+ReadLineFromSD(file{}, buffer{}, start_pos) {
+    new b{1}, i = 0, total_read = 0
+    for(new k=0; k<32; k++) buffer{k} = 0
+    
+    while (i < 31) {
+        if (FileRead(file, b, 1, start_pos + total_read) <= 0) break
+        total_read++
+        if (b{0} == 13 || b{0} == 10) { 
+            new next_b{1}
+            if (FileRead(file, next_b, 1, start_pos + total_read) > 0) {
+                if (next_b{0} == 10) total_read++
+            }
+            break
+        }
+        buffer{i} = b{0}; i++
+    }
+    buffer{i} = 0; 
+    return total_read
+}
+
+ExtractIDFromResponse(source{}, dest{}) {
+    new start = 0, p = 0
+    for (new i = 0; source{i} != 0; i++) {
+        if (source{i} == ':') {
+            start = i + 1; 
+            while (source{start} == 32 && source{start} != 0) start++
+            break
+        }
+    }
+    for (new j = start; source{j} != 0 && source{j} > 32; j++) {
+        dest{p} = source{j}; p++
+    }
+    dest{p} = 0
+}
+
+ParseIntFromResponse(buffer{}) {
+    new val = 0, found = 0
+    for (new i = 0; buffer{i} != 0; i++) {
+        if (buffer{i} >= 48 && buffer{i} <= 57) {
+            val = (val * 10) + (buffer{i} - 48); found = 1
+        } else if (found) break
+    }
+    return val
+}
+
+AppendStrings(dest{}, s1{}, s2{}) {
+    new p = 0
+    for (new i = 0; s1{i} != 0; i++) { dest{p} = s1{i}; p++; }
+    for (new j = 0; s2{j} != 0; j++) { dest{p} = s2{j}; p++; }
+    dest{p} = 0
+}
+
+AppendInt(dest{}, s1{}, val) {
+    new p = 0
+    for (new i = 0; s1{i} != 0; i++) { dest{p} = s1{i}; p++; }
+    if (val == 0) { dest{p} = 48; p++; } 
+    else {
+        new temp{10}, t = 0
+        while (val > 0) { temp{t} = (val % 10) + 48; val /= 10; t++; }
+        while (t > 0) { t--; dest{p} = temp{t}; p++; }
+    }
+    dest{p} = 0
+}
+
+AsciiToInt(buffer{}, len) {
+    new val = 0
+    for (new i = 0; i < len; i++) {
+        if (buffer{i} >= 48 && buffer{i} <= 57) val = (val * 10) + (buffer{i} - 48)
+    }
+    return val
+}
+
+AppendHexCRC(buffer{}, start_pos, crc_val) {
+    new hex_t[] = "0123456789ABCDEF"
+    buffer{start_pos} = hex_t{(crc_val >> 12) & 0x0F}
+    buffer{start_pos+1} = hex_t{(crc_val >> 8) & 0x0F}
+    buffer{start_pos+2} = hex_t{(crc_val >> 4) & 0x0F}
+    buffer{start_pos+3} = hex_t{crc_val & 0x0F}
+    return start_pos + 4
+}
+
+CalculeCRC16_X25(data{}, len) {
+    new crc = 0xFFFF 
+    for (new i = 0; i < len; i++) {
+        new byte = data{i}
+        for (new bit = 0; bit < 8; bit++) {
+            new bit_in = ((crc >> 15) & 1) ^ ((byte >> bit) & 1)
+            crc = (crc << 1) & 0xFFFF
+            if (bit_in) crc ^= 0x1021 
+        }
+    }
+    return (reverse_16bits(crc) ^ 0xFFFF) & 0xFFFF
+}
+
+reverse_16bits(x) {
+    new res = 0
+    for (new i = 0; i < 16; i++) {
+        res = (res << 1) | (x & 1)
+        x >>= 1
+    }
+    return res & 0xFFFF
+}

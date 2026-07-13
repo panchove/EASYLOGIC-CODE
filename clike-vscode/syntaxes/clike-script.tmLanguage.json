@@ -1,0 +1,87 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "CLike Script (EasyLogic/Galileosky)",
+  "scopeName": "source.gcl",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#storage" },
+    { "include": "#builtins" },
+    { "include": "#operators" },
+    { "include": "#numbers" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.gcl",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.gcl",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.gcl",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.gcl", "match": "\\\\." },
+            {
+              "name": "constant.other.placeholder.gcl",
+              "match": "%[0-9]*[diouxXeEfFgGcCsSp%]"
+            }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "name": "keyword.control.gcl",
+      "match": "\\b(if|else|for|while|do|break|continue|return|switch|case|default|goto)\\b"
+    },
+    "storage": {
+      "patterns": [
+        {
+          "name": "storage.type.gcl",
+          "match": "\\b(new|const|forward|public|static|native|global)\\b"
+        },
+        {
+          "name": "entity.name.function.gcl",
+          "match": "\\b(main|tmain)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "name": "support.function.gcl",
+      "match": "\\b(Diagnostics|DiagnosticsHex|SocketOpen|SocketSend|SocketRecv|SocketClose|FileOpen|FileRead|FileWrite|FileDelete|FileSize|NextFile|NextDir|GetVar|SetVar|TagWriteArray|TagWriteValue|TagWriteValue64|PortInit|PortWrite|PortRead|CANInit|CANSend|ExecCommand|GetBinaryDataFromCommand|SendAnswer|GetIMEI|GetBinaryDataFromCommand|Delay|CRC16|ConvertLE|swapBuf|ConvertToUniversalDescriptor|MakeDescriptor|Bcd2Int|LenStr|SubStr|Parser|atoi|atof|StrLen|sizeof|ispacked)\\b"
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.array.gcl",
+          "match": "\\{\\}|\\{\\}|\\[\\]"
+        },
+        {
+          "name": "keyword.operator.logical.gcl",
+          "match": "(&&|\\|\\||==|!=|<=|>=|<|>|\\^|&|\\||~|<<|>>)"
+        },
+        {
+          "name": "keyword.operator.assignment.gcl",
+          "match": "(\\+|\\-|\\*|/|%)=?"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.gcl", "match": "\\b0[xX][0-9a-fA-F]+\\b" },
+        { "name": "constant.numeric.decimal.gcl", "match": "\\b[0-9]+\\b" }
+      ]
+    }
+  }
+}

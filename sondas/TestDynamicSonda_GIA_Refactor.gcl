@@ -1,0 +1,619 @@
+// Test Probes
+// ===================
+
+// Various Definitions
+// ===================
+const EOL          = '\0'
+const CR           = '\r'
+const LF           = '\n'
+
+const PORT_RS485   = 2
+const PORT_BAUDS   = 9600
+const PORT_READ_TIMEOUT   = 5000
+const PORT_BUFFER_SIZE    = 256
+
+const MAX_LEN_LINE    = 64
+const MAX_TOKENS      = 6
+const MAX_VARS        = 5
+const MAX_VAR_SIZE    = 4
+const CMD_TAG_USER_ARRAY  = 0x6A
+const DATA_UNIVERSAL_STRUC  = 0x7F
+
+const DATA_US_NUMBERS   = 0x01
+const DATA_US_STRING    = 0x00
+
+const DATA_US_SIZE_0    = 0x00
+const DATA_US_SIZE_1    = 0x01
+const DATA_US_SIZE_2    = 0x02
+const DATA_US_SIZE_4    = 0x04
+const DATA_US_SIZE_8    = 0x08
+
+const MAX_PROBES_PER_GROUP  = 4
+const MAX_PROBES      = 8
+const MAX_FRAME_SIZE = 180;
+
+const PROBE_ADDR_IDX   = 0
+const PROBE_TEMP_IDX   = 1
+const PROBE_LEVEL_IDX  = 2
+const PROBE_WATER_IDX  = 3
+
+const DENSITY_VALUE = 0;
+
+new program_status = 0;
+
+// -----------------------------------------------------
+// String Utility Functions
+// -----------------------------------------------------
+
+str_ncopy(const src{}, dest{}, dest_size) {
+    new i = 0
+    while (src{i} != EOL && i < dest_size - 1) {
+        dest{i} = src{i}
+        i++
+    }
+    dest{i} = EOL
+}
+
+str_len(const buffer{}) {
+    new i = 0
+    while (buffer{i} != EOL) { i++ }
+    return i
+}
+
+str_concat(const str1{}, const str2{}, result{}) {
+    new i = 0, j = 0
+    while (str1{i} != EOL) {
+        result{i} = str1{i}
+        i++
+    }
+    while (str2{j} != EOL) {
+        result{i} = str2{j}
+        i++
+        j++
+    }
+    result{i} = EOL
+    return str_len(result)
+}
+
+itoa(value, buffer{}) {
+    new i = 0
+    new isNegative = 0
+    new temp[MAX_LEN_LINE]
+
+    if (value < 0) {
+        isNegative = 1
+        value = -1 * value
+    }
+    do {
+        temp{i++} = (value % 10) + '0'
+        value /= 10
+    } while (value > 0)
+
+    new j = 0
+    if (isNegative) buffer{j++} = '-'
+    for (; j < i + isNegative; j++) buffer{j} = temp{i - 1 - (j - isNegative)}
+    buffer{j} = EOL
+}
+
+str_ninit(charArray{}, size, initialValue) {
+    for (new i = 0; i < size; i++) charArray{i} = initialValue
+}
+
+// -----------------------------------------------------
+// Serial Port Communication Functions
+// -----------------------------------------------------
+
+PortOpen(com_serial, num_bauds, buffer_size) {
+    new bOK = PortInit(com_serial, num_bauds,  buffer_size)
+    if (!bOK) {
+        Diagnostics( "ERROR: Failed to initialize serial port -> %d", com_serial )
+    }
+    return bOK
+}
+
+SendSerialData(com_serial , buffer{} , size) {
+    new bOK = PortWrite(com_serial , buffer , size);
+    if (!bOK) {
+        Diagnostics( "ERROR: Could not write to serial port -> %d", com_serial);
+    }
+    return bOK;
+}
+
+ResponseSonda(port_sonda, timeout_total_ms, response{}, count) {
+    str_ninit(response, MAX_LEN_LINE, EOL);
+    count = 0;
+    new start_time_ms = GetVar(UNIX_TIME) * 1000;
+    new current_byte;
+
+    while (count < MAX_LEN_LINE - 1) {
+        if (PortRead(port_sonda, current_byte, timeout_total_ms)) {
+            response{count} = current_byte;
+            count++;
+        } else {
+            if ((GetVar(UNIX_TIME) * 1000 - start_time_ms) >= timeout_total_ms) {
+                break;
+            }
+            Delay(10);
+        }
+    }
+    response{count} = EOL;
+    return count > 0;
+}
+
+RequestCommand(com_serial, com_read_timeout, comando_sonda{}, response{}){
+    new size = str_len(comando_sonda)
+    new bOK = SendSerialData(com_serial , comando_sonda ,  size)
+    if(!bOK) {
+        Diagnostics("ERROR: Probe with command '%s' could not receive the command.",  comando_sonda)
+        return bOK
+    }
+    new read_count = 0
+    bOK = ResponseSonda(com_serial, com_read_timeout, response, read_count)
+    if (!bOK) {
+        Diagnostics("ERROR: No response received from probe with command '%s' within timeout.", comando_sonda)
+    }
+    return bOK
+}
+
+// -----------------------------------------------------
+// Probe and Frame Logic Functions
+// -----------------------------------------------------
+
+MakeDescriptorField(numbers, count, size) {
+    if (numbers) {
+        if (count < 1) count = 1;
+        if (count > 8) count = 8;
+        if (size == 3) size = 4;
+        if (size > 4) size = 8;
+        return ((count - 1) << 4) + size;
+    } else {
+        if (count < 0) count = 0;
+        if (count > 127) count = 127;
+        return (1 << 7) + count;
+    }
+}
+
+PutInt32LE(buffer{}, offset, value) {
+    buffer{offset} = value & 0xFF;
+    buffer{offset + 1} = (value >> 8) & 0xFF;
+    buffer{offset + 2} = (value >> 16) & 0xFF;
+    buffer{offset + 3} = (value >> 24) & 0xFF;
+}
+
+LoadSondas(sondas[][], const max_sondas) {
+    new str_sonda_cmd[MAX_LEN_LINE];
+    new serial_num_str[MAX_LEN_LINE];
+    new cleaned_serial_num_str[MAX_LEN_LINE];
+
+    for(new i = 0; i < max_sondas; i++) {
+        new sonda_serial = 0;
+        new current_sonda_index = i + 1;
+
+        // Using EasyLogic's 'case' statement (C-like switch without explicit breaks or semicolons)
+        case (current_sonda_index)
+            1: sonda_serial = GetVar(sonda1)
+            2: sonda_serial = GetVar(sonda2)
+            3: sonda_serial = GetVar(sonda3)
+            4: sonda_serial = GetVar(sonda4)
+            5: sonda_serial = GetVar(sonda5)
+            6: sonda_serial = GetVar(sonda6)
+            7: sonda_serial = GetVar(sonda7)
+            8: sonda_serial = GetVar(sonda8)
+            default: // Handles cases outside 1-8 if necessary
+                sonda_serial = 0
+                Diagnostics("WARNING: Sonda index %d out of expected range.", current_sonda_index)
+        endcase
+
+        if (sonda_serial != 0) {
+            str_ninit(serial_num_str, MAX_LEN_LINE, EOL);
+            itoa(sonda_serial, serial_num_str);
+
+            str_remchar(serial_num_str, "M\r\n\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F ", cleaned_serial_num_str);
+
+            str_ninit(str_sonda_cmd, MAX_LEN_LINE, EOL);
+            str_concat("M", cleaned_serial_num_str, str_sonda_cmd);
+            str_concat(str_sonda_cmd, "\r", sondas[i]);
+        } else {
+            str_ninit(sondas[i], MAX_LEN_LINE, EOL);
+        }
+    }
+}
+
+ParseSondaResponse(raw_response_str{}, parsed_tokens[][MAX_LEN_LINE]) {
+    new temp_response[MAX_LEN_LINE];
+    str_ncopy(raw_response_str, temp_response, MAX_LEN_LINE);
+
+    new protocol = 2;
+    new current_delimiter;
+
+    if (str_search(temp_response, "N0") >= 0) {
+        protocol = 1;
+    }
+
+    new token_count = 0;
+    new current_token[MAX_LEN_LINE];
+
+    for (new i = 0; i < MAX_TOKENS; i++) {
+        str_ninit(parsed_tokens[i], MAX_LEN_LINE, EOL);
+    }
+
+    while (str_len(temp_response) > 0 && token_count < MAX_TOKENS) {
+        if (token_count == 0) {
+            current_delimiter = '=';
+        } else {
+            current_delimiter = '=';
+        }
+        str_parser(temp_response, current_delimiter, current_token);
+        str_ncopy(current_token, parsed_tokens[token_count], MAX_LEN_LINE);
+        token_count++;
+    }
+    return token_count;
+}
+
+ReadSondas(const sondas[][], const max_sondas, parsed_results[][][MAX_LEN_LINE]) {
+    new group_number = 1;
+    new group_frame_buffer[MAX_FRAME_SIZE];
+    new frame_current_offset;
+
+    new raw_response[MAX_LEN_LINE];
+    new parsed_tokens[MAX_TOKENS][MAX_LEN_LINE];
+    new sonda_data_values[MAX_VARS];
+
+    for(new i = 0; i < max_sondas; i++) {
+        if (MAX_PROBES_PER_GROUP > 0 && (i % MAX_PROBES_PER_GROUP) == 0) {
+            group_number = (i / MAX_PROBES_PER_GROUP) + 1;
+            Diagnostics("--- Processing Group %d of Probes (Probes %d to %d) ---",
+                         group_number,
+                         i + 1,
+                         Min(i + MAX_PROBES_PER_GROUP, max_sondas)
+                        );
+
+            str_ninit(group_frame_buffer, MAX_FRAME_SIZE, 0);
+            frame_current_offset = 0;
+
+            new header_bytes_needed = 5 + 1;
+
+            if (header_bytes_needed > MAX_FRAME_SIZE) {
+                Diagnostics("ERROR: Header size (%d bytes) exceeds MAX_FRAME_SIZE (%d bytes). Cannot start program.", header_bytes_needed, MAX_FRAME_SIZE);
+                SetVar(program_status, -1);
+                return;
+            }
+
+            group_frame_buffer{frame_current_offset++} = DATA_UNIVERSAL_STRUC;
+            group_frame_buffer{frame_current_offset++} = 0x60;
+            group_frame_buffer{frame_current_offset++} = 0x10;
+            group_frame_buffer{frame_current_offset++} = 0x20;
+
+            group_frame_buffer{frame_current_offset++} = MakeDescriptorField(DATA_US_NUMBERS, 1, DATA_US_SIZE_1);
+
+            group_frame_buffer{frame_current_offset++} = group_number & 0xFF;
+
+            Diagnostics("Header generated. First bytes (including Group ID): %x %x %x %x %x %x",
+                         group_frame_buffer{0}, group_frame_buffer{1}, group_frame_buffer{2},
+                         group_frame_buffer{3}, group_frame_buffer{4}, group_frame_buffer{5});
+
+        }
+
+        if (str_len(sondas[i]) > 0) {
+            Diagnostics("Probe %d:", i + 1);
+
+            str_ninit(raw_response, MAX_LEN_LINE, EOL);
+            for (new j = 0; j < MAX_TOKENS; j++) {
+                str_ninit(parsed_tokens[j], MAX_LEN_LINE, EOL);
+            }
+
+            for (new j = 0; j < MAX_VARS; j++) {
+                sonda_data_values{j} = 0;
+            }
+
+            Diagnostics("  Command String (Raw): '%s'", sondas[i]);
+
+            new serial_only_str[MAX_LEN_LINE];
+            str_ninit(serial_only_str, MAX_LEN_LINE, EOL);
+            str_ncopy(sondas[i], serial_only_str, MAX_LEN_LINE);
+            str_remchar(serial_only_str, "M\r\n\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F ", serial_only_str);
+
+            sonda_data_values{PROBE_ADDR_IDX} = atoi(serial_only_str);
+
+            Diagnostics("  Address (Integer): %d (extracted from command)", sonda_data_values{PROBE_ADDR_IDX});
+
+            if (RequestCommand(PORT_RS485, PORT_READ_TIMEOUT, sondas[i], raw_response)) {
+                new cleaned_raw_response[MAX_LEN_LINE];
+                str_remchar(raw_response, "\r\n\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F ", cleaned_raw_response);
+                Diagnostics("  Raw Response from Probe %d: '%s'", i + 1, cleaned_raw_response);
+
+                new num_tokens = ParseSondaResponse(cleaned_raw_response, parsed_tokens);
+
+                if (num_tokens > 0) {
+                    if (str_len(parsed_tokens[2]) > 0) {
+                        sonda_data_values{PROBE_TEMP_IDX} = atoi(parsed_tokens[2]);
+                        Diagnostics("  Temperature (Integer): %d", sonda_data_values{PROBE_TEMP_IDX});
+                    } else { Diagnostics("  Temperature (Integer): N/A (Missing token, using 0)");}
+
+                    if (str_len(parsed_tokens[3]) > 0) {
+                        sonda_data_values{PROBE_LEVEL_IDX} = atof(parsed_tokens[3]);
+                        Diagnostics("  Level (Float/Integer): %d", sonda_data_values{PROBE_LEVEL_IDX});
+                    } else { Diagnostics("  Level (Float/Integer): N/A (Missing token, using 0)");}
+
+                    if (str_len(parsed_tokens[4]) > 0) {
+                        sonda_data_values{PROBE_WATER_IDX} = atof(parsed_tokens[4]);
+                        Diagnostics("  Water (Float/Integer): %d", sonda_data_values{PROBE_WATER_IDX});
+                    } else { Diagnostics("  Water (Float/Integer): N/A (Missing token, using 0)");}
+
+                    if (str_len(parsed_tokens[5]) > 0) {
+                           Diagnostics("  Checksum (Integer): %d (Not used in final frame)", atoi(parsed_tokens[5]));
+                    } else {
+                           Diagnostics("  Checksum (Integer): N/A (Not used in final frame)");
+                    }
+                } else {
+                    Diagnostics("Probe %d: Failed to get response or communication error. Using default values (0).", i + 1);
+                    Diagnostics("  Temperature (Integer): 0");
+                    Diagnostics("  Level (Float/Integer): 0");
+                    Diagnostics("  Water (Float/Integer): 0");
+                    Diagnostics("  Checksum (Integer): N/A (Not used in final frame)");
+                }
+            } else {
+                Diagnostics("Probe %d: Failed to get response or communication error. Using default values (0).", i + 1);
+                Diagnostics("  Temperature (Integer): 0");
+                Diagnostics("  Level (Float/Integer): 0");
+                Diagnostics("  Water (Float/Integer): 0");
+                Diagnostics("  Checksum (Integer): N/A (Not used in final frame)");
+            }
+
+            new bytes_to_add_this_sonda = 0;
+            bytes_to_add_this_sonda += 1;
+            bytes_to_add_this_sonda += 5 * 4;
+            bytes_to_add_this_sonda += 1;
+
+            if (frame_current_offset + bytes_to_add_this_sonda > MAX_FRAME_SIZE) {
+                Diagnostics("ERROR: Group frame exceeded %d bytes. Probe not added.", MAX_FRAME_SIZE);
+                Diagnostics("Current frame: %d bytes. Bytes to add for this probe: %d.", frame_current_offset, bytes_to_add_this_sonda);
+                SetVar(program_status, -1);
+                return;
+            }
+
+            new sensor_data_tag = MakeDescriptorField(DATA_US_NUMBERS, 5, DATA_US_SIZE_4);
+            new current_data_offset = frame_current_offset;
+
+            group_frame_buffer{current_data_offset++} = sensor_data_tag;
+
+            PutInt32LE(group_frame_buffer, current_data_offset, sonda_data_values{PROBE_ADDR_IDX});
+            current_data_offset += 4;
+            PutInt32LE(group_frame_buffer, current_data_offset, sonda_data_values{PROBE_TEMP_IDX});
+            current_data_offset += 4;
+            PutInt32LE(group_frame_buffer, current_data_offset, sonda_data_values{PROBE_LEVEL_IDX});
+            current_data_offset += 4;
+            PutInt32LE(group_frame_buffer, current_data_offset, sonda_data_values{PROBE_WATER_IDX});
+            current_data_offset += 4;
+            PutInt32LE(group_frame_buffer, current_data_offset, DENSITY_VALUE);
+            current_data_offset += 4;
+
+            group_frame_buffer{current_data_offset++} = 0x10;
+            frame_current_offset = current_data_offset;
+
+            Diagnostics("  Probe %d added to frame. Current size: %d bytes.", i + 1, frame_current_offset);
+
+        } else {
+            Diagnostics("Probe %d: Empty command. Skipping read and not adding to frame.", i + 1);
+        }
+
+        if (MAX_PROBES_PER_GROUP > 0 && (((i + 1) % MAX_PROBES_PER_GROUP) == 0 || (i + 1) == max_sondas)) {
+             Diagnostics("Complete Hexadecimal Frame for Group %d (Bytes: %d):", group_number, frame_current_offset);
+             DiagnosticsHex(group_frame_buffer, frame_current_offset);
+
+             // if (TagWriteArray(CMD_TAG_USER_ARRAY, frame_current_offset, group_frame_buffer)) {
+             //    Diagnostics("Group %d frame successfully sent via TagWriteArray().", group_number);
+             // } else {
+             //    Diagnostics("ERROR: Failed to send Group %d frame via TagWriteArray().", group_number);
+             //    SetVar(program_status, -1);
+             // }
+        }
+    }
+}
+
+// -----------------------------------------------------
+// General Utility Functions
+// -----------------------------------------------------
+
+GetVersionProtocol(str{}) {
+    new protocol = 2
+    if (str_search(str, "N0") >= 0) {
+        protocol = 1
+    }
+    return protocol
+}
+
+atof(const buffer{}) {
+    new sign = '+'
+    new num = 0
+    new n = str_len(buffer)
+    for(new i = 0; i < n; i++) {
+        if( ( buffer{i} == '+' ) || ( buffer{i} == '-' ) ) {
+            sign = buffer{i}
+            i++
+        }
+        if( buffer{i} == '.') {
+            /* decimal point is ignored */
+        }
+        else if (buffer{i} >= '0' && buffer{i} <= '9') {
+            num = num * 10 + ( buffer{i} - '0' )
+        }
+    }
+    if(sign=='-') return -1 * num
+    return num
+}
+
+atoi(buffer{}) {
+    new sign = '+'
+    new num = 0
+    new i = 0
+    new n = str_len(buffer)
+
+    while (i < n && !( (buffer{i} >= '0' && buffer{i} <= '9') || buffer{i} == '+' || buffer{i} == '-' )) {
+        i++
+    }
+
+    if (i < n && (buffer{i} == '+' || buffer{i} == '-')) {
+        sign = buffer{i}
+        i++
+    }
+    while (i < n) {
+        if (buffer{i} >= '0' && buffer{i} <= '9') {
+            num = num * 10 + (buffer{i} - '0')
+            i++
+        } else {
+            break
+        }
+    }
+    if (sign == '-') return -1 * num
+    return num
+}
+
+convert_le(value) {
+    return  (value & 0xFF) << 24 |
+            (value & 0xFF00) << 8 |
+            (value & 0xFF0000) >> 8 |
+            (value & 0xFF000000) >> 24
+}
+
+str_ncmp(const str1{}, const str2{}, size) {
+    new i = 0;
+    while (i < size) {
+        new char1 = str1{i}
+        new char2 = str2{i}
+        if (char1 != char2) return char1 - char2
+        if (char1 == EOL) return 0
+        i++
+    }
+    return 0
+}
+
+str_parser(buffer{}, cut_in, token{}) {
+    new pos = 0;
+    while (buffer{pos} != EOL && buffer{pos} != cut_in) {
+        token{pos} = buffer{pos}
+        pos++
+    }
+    token{pos} = EOL;
+
+    if (buffer{pos} == cut_in) {
+        new new_start_pos = pos + 1;
+        new current_buffer_pos = 0;
+        while (buffer{new_start_pos} != EOL) {
+            buffer{current_buffer_pos} = buffer{new_start_pos};
+            current_buffer_pos++;
+            new_start_pos++;
+        }
+        buffer{current_buffer_pos} = EOL;
+    } else {
+        buffer{0} = EOL;
+    }
+}
+
+str_poschar(const buffer{}, cut_in) {
+    for (new i = 0; buffer{i} != EOL; i++) {
+        if (buffer{i} == cut_in) return i
+    }
+    return -1;
+}
+
+str_remchar(const str{}, const charsToRemove{}, result{}) {
+    new k = 0
+    for (new i = 0; str{i} != EOL; i++) {
+        new removeChar = false
+        for (new j = 0; charsToRemove{j} != EOL; j++) {
+            if (str{i} == charsToRemove{j}) {
+                removeChar = true
+                break
+            }
+        }
+        if (!removeChar) result{k++} = str{i}
+    }
+    result{k} = EOL
+}
+
+str_search(const str{}, const search{}) {
+    new i,j
+    for (i = 0; str{i} != EOL; i++) {
+        if (str{i} == search{0}) {
+            for (j = 1; search{j} != EOL; j++) {
+                if (str{i + j} != search{j}) break
+            }
+            if (search{j} == EOL) return i
+        }
+    }
+    return -1;
+}
+
+str_substr(const buffer{}, startIndex, length, result{}) {
+    new buffer_len = 0;
+    while (buffer{buffer_len} != EOL) { buffer_len++ }
+
+    new count = 0
+    new i = startIndex
+
+    while (buffer{i} != EOL && (length == 0 || count < length)) {
+        result{count} = buffer{i}
+        count++
+        i++
+    }
+    result{count} = EOL
+}
+
+Min(val1, val2) {
+    if (val1 < val2) {
+        return val1;
+    }
+    return val2;
+}
+
+// -----------------------------------------------------
+// Main Application Flow
+// -----------------------------------------------------
+
+InitializeSystem() {
+    Delay(3000)
+    Diagnostics("Program Start.")
+    if ( PortOpen(PORT_RS485, PORT_BAUDS, PORT_BUFFER_SIZE) ) {
+        return true
+    } else {
+        Diagnostics("ERROR: Failed to open RS485 port (%d).", PORT_RS485)
+        return false
+    }
+}
+
+ProcessAllSondas() {
+    new max_sondas = GetVar(num_sondas)
+    new sondas[MAX_PROBES][MAX_LEN_LINE]
+    new tags[MAX_PROBES][MAX_LEN_LINE]
+    new parsed_results[MAX_PROBES][MAX_TOKENS][MAX_LEN_LINE];
+
+    Diagnostics("Processing Probes...")
+
+    if(MAX_PROBES >= max_sondas) {
+        LoadSondas(sondas, max_sondas)
+        ReadSondas(sondas, max_sondas, parsed_results)
+    }
+    else {
+        Diagnostics("ERROR: Too many probes configured (%d). MAX_PROBES is %d. Adjust MAX_PROBES.", max_sondas, MAX_PROBES)
+        program_status = -1;
+    }
+}
+
+main()
+{
+    program_status = 0;
+
+    if (!InitializeSystem()) {
+        Diagnostics("ERROR: Program terminated due to initialization failure.");
+        return;
+    }
+
+    ProcessAllSondas();
+
+    if (program_status == 0) {
+        Diagnostics("Program finished successfully.");
+    } else {
+        Diagnostics("Program finished with errors.");
+    }
+}

@@ -1,0 +1,337 @@
+//Definiciones varias
+//===================
+const EOL                      = '\0'                //Determina el fin del string
+
+const CR                       = 0x0D                //Return
+const LF                       = 0x0A                //Line Feed
+
+const PORT_RS485               = 2                   //Puerto a leer
+const PORT_BAUDS               = 9600                //Baudios
+const PORT_READ_TIMEOUT        = 3000                //Timeout para esperar respuesta de la sonda
+const PORT_BUFFER_SIZE         = 256                 //Tamaño del buffer
+
+const MAX_LEN_LINE             = 64                  //64 * 4 = 256 Bytes4
+const MAX_TOKENS               = 6                   //Numero maximo de tokens
+
+
+//==================
+// Logica principal
+//==================
+main()
+{
+
+    new bOK = PortInit(PORT_RS485, PORT_BAUDS, PORT_BUFFER_SIZE)
+    if (!bOK) //Fail
+    {
+        Diagnostics( "ERROR => Se encontro un problema al inicializar el puerto RS485" )
+        return 
+    }
+    Diagnostics( "Se ha inicializado el puerto RS485" )
+
+    //Solicitamos un request a cada sonda
+    new sonda[MAX_LEN_LINE] = "M56987\r"
+
+    new response[MAX_LEN_LINE]
+    SendCommand(sonda, response)
+            
+    //Tags (solo usaremos temperature, level, water, density)
+    new tag_address = 0
+    new tag_status = 0
+    new tag_temperature = 0
+    new tag_level = 0
+    new tag_water = 0
+    new tag_checksum = 0
+    new tag_density = 0
+
+    new protocol = 2
+    //Define cual es el protocolo a usar
+    if (SearchStr(response, "N0") > 0) {
+        protocol = 1
+    }
+    Diagnostics("Detectado Protocolo VERSION = %d", protocol)
+
+    //Parseamos el response
+    new opcion = 0
+    while (opcion < MAX_TOKENS)
+    {
+        new token[MAX_LEN_LINE]
+        if(opcion == 0)
+            if(protocol==1)
+                Parser( response, 'N', token )
+            else
+                Parser( response, '=', token )
+        else
+            Parser( response, '=', token )
+        switch(opcion) {
+            case 0:
+                tag_address = atoi( token )
+            case 1:
+                tag_status = atoi( token )
+            case 2:
+                tag_temperature = atoi( token )
+            case 3:
+                tag_level = atof( token )
+            case 4:
+                tag_water = atof( token )
+            case 5:
+                tag_checksum = atoi( token )
+        }
+        //Siguiente opcion
+        opcion++ 
+    } //while MAX_TOKENS
+
+    SetVar(LEVEL_END, tag_level)
+}
+//SendCommand(comando_sonda)
+//Envia el comando a la sonda especificada
+//========================================
+SendCommand(comando_sonda[], response{}){
+
+    //Se envia comando a la sonda
+    //===========================
+    new pos = LenStr( comando_sonda )
+    //Diagnostics( "Enviando comando a la sonda %s, espere por favor...", SubStr(comando_sonda, pos-1) )
+    new bOK = PortWrite( PORT_RS485 , comando_sonda , pos )
+    //Diagnostics( "Respuesta del puerto %d", bOK )
+    if(!bOK) //Fail
+    {
+        Diagnostics("ERROR => La sonda %s no pudo recibir el comando.", SubStr(comando_sonda, pos-1) )
+        return
+    }
+    //Obtenemos la respuesta de la sonda
+    //==================================
+    ResponseSonda( PORT_RS485, PORT_READ_TIMEOUT, response )
+    Diagnostics("Response => %s => Len %d", SubStr(comando_sonda, pos-1), response, LenStr(response) )
+}
+// LenStr(in buffer) -> len
+// Devuelve la longitud de un string 
+// El string siempre termina con '\0'
+// =================================
+LenStr( buffer{} )
+{
+    new count = 0
+    while (buffer{count} != EOL)
+        count++
+    return count
+}
+
+// RemoveChars(str, charsToRemove, result{})
+// Remueve los caracteres de ua cadena
+RemoveChars(str{}, const charsToRemove{}, result{}) {
+    new i, j, k
+    new strLen = 0
+    new removeChar = 0
+
+    strLen = LenStr(str)
+
+    // Recorre la cadena de texto
+    for (i = 0, k = 0; i < strLen; i++) 
+    {
+        removeChar = 0
+
+        // Comprueba si el carácter actual debe ser removido
+        for (j = 0; charsToRemove{j} != EOL; j++) 
+        {
+            if (str{i} == charsToRemove{j}) 
+            {
+                removeChar = 1
+                break
+            }
+        }
+
+        // Si el carácter no debe ser removido, lo mantiene en la cadena
+        if (!removeChar) 
+            result{k++} = str{i}
+    }
+
+    // Establece el nuevo tamaño de la cadena y añade el terminador nulo
+    result{k} = EOL
+
+}
+
+// SearchStr(str, search) -> len
+// Devuelve la posicion donde se encontro la cadena
+// -1 si no encontro la cadena a buscar
+// ================================================
+SearchStr(str{}, search{})
+{
+    new i, j
+
+    for (i = 0; str{i} != '\0'; i++) 
+    {
+        if (str{i} == search{0}) 
+        {
+            // Comprobar si el resto de la cadena coincide con la subcadena
+            for (j = 1; search{j} != '\0'; j++) 
+            {
+                if (str{i + j} != search{j})
+                    break
+            }
+            // Si la subcadena fue encontrada, retornar la posición de inicio
+            if (search{j} == '\0')
+                return i
+        }
+    }
+    // La subcadena no fue encontrada
+    return -1;
+}
+
+// SubStr(in buffer, in pos) -> string
+// Devuelve la subcadena hasta
+// la posicion especificada
+// ===================================
+SubStr( buffer{}, pos )
+{
+    new count = 0
+    new chain[64]        //64*4 = 256 Bytes
+    while(count < pos && buffer{count} != EOL)
+    {
+        chain{count} = buffer{count}
+        count++
+    }
+    chain{count}=EOL
+    return chain
+}
+// ResponseDevice(in port_sonda, in port_read_timeout, out response) -> void
+// Devuelve la respuesta del dispositivo en un buffer
+// lineal sin CRLF
+// =========================================================================
+ResponseSonda( port_sonda, port_read_timeout, response{} )
+{
+    new value = 0
+    new count = 0
+    //Mientas haya datos en el buffer del puerto
+    while( PortRead(port_sonda, value, port_read_timeout) )
+    {
+        //Diagnostics( "Value => %s", value )
+        //Ignoramos CRLF
+        //==============
+        if (!(value == CR || value == LF))
+        {
+            response{count} = value
+            count++
+        }
+    }
+    response{count} = EOL
+    return
+}
+
+// Parser(in/out buffer, in cut_in, out token ) -> void
+// Token a devolver 
+//=====================================================
+Parser( buffer{}, cut_in, token{} )
+{
+    new pos = 0
+    while( buffer{pos} != EOL )
+    {
+        if( buffer{pos} == cut_in )
+            break
+        token{pos} = buffer{pos}
+        pos++
+    }
+    // Se empieza a copiar a partir del cut_in 
+    // sin agregar este cut_in
+    new new_pos = PosChar( buffer, cut_in )    
+    if (new_pos > 0)
+        new_pos++
+
+    new old_pos = 0
+    while (buffer{new_pos} != EOL)
+    {
+        //El cutin no se agrega
+        buffer{old_pos} = buffer{new_pos}
+        old_pos++
+        new_pos++
+    }
+    buffer{old_pos} = EOL
+    token{pos} = EOL
+    return
+}
+
+// atoi( buffer ) -> int
+// Convierte una cadena int to int
+// *******************************
+atoi( buffer{} ) 
+{ 
+    // Initialize a variable 
+    new sign = '+'
+    new num = 0
+    new n = LenStr(buffer) 
+  
+    // Iterate till length of the string 
+    for(new i = 0; i < n; i++)
+    {
+        // Ignore Sign
+        if( ( buffer{i} == '+' ) || ( buffer{i} == '-' ) )
+        {
+            sign = buffer{i}
+            i++
+        }
+        // Subtract 48 from the current digit 
+        num = num * 10 + ( buffer{i} - '0' )
+    }
+    if(sign=='-')
+        num = -1 * num 
+    return num
+} 
+
+// atof( buffer ) -> FLOAT
+// Convierte una cadena float a float
+// ==================================
+atof( buffer{} ) {
+
+    // Initialize a variable 
+    new sign = '+'
+    new num = 0
+    new n = LenStr(buffer) 
+ 
+    // Iterate till length of the string 
+    for(new i = 0; i < n; i++)
+    {
+        // Ignore Sign
+        if( ( buffer{i} == '+' ) || ( buffer{i} == '-' ) )
+        {
+            sign = buffer{i}
+            i++
+        }
+        //Ignore point
+        if( buffer{i} == '.')
+            i++
+ 
+        num = num * 10 + ( buffer{i} - '0' )        
+    }
+    if(sign=='-')
+        num = -1 * num 
+    return num
+}
+
+// ConvertLE()
+// Convierte un Int 4 bytes a Littel-Endian
+// ========================================
+ConvertLE( value )
+{
+  new num[1]
+  num[0] = value
+  swapBuf(num, 4)
+  return  num[0]
+  //return 
+  //num{0} | (num{1}<<8) | (num{2}<<16) | (num{3}<<24);
+  // return = ((value & 0x000000FF) << 24) |
+  //            ((value & 0x0000FF00) <<  8) |
+  //            ((value & 0x00FF0000) >>  8) |
+  //            ((value & 0xFF000000) >> 24)    
+}
+
+// PosChar(in buffer, int value) -> pos
+// Determina la n-va posicion de un char dentro del string
+// =======================================================
+PosChar( buffer{}, value )
+{
+    new pos = 0
+    while( buffer{pos} != EOL){
+        if(buffer{pos} == value)
+            break
+        pos++
+    }
+    return pos
+}

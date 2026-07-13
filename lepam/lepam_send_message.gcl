@@ -1,0 +1,111 @@
+const DATA_UNIVERSAL_STRUC     = 0x7F                //Data type - universal structure
+
+const DATA_US_NUMBERS          = 0x01                //Numerico
+const DATA_US_STRING           = 0x00                //Cadena
+
+const DATA_US_SIZE_0           = 0x01                //1 Byte
+const DATA_US_SIZE_1           = 0x01                //1 Byte
+const DATA_US_SIZE_2           = 0x02                //2 Bytes
+const DATA_US_SIZE_4           = 0x04                //4 Bytes
+const DATA_US_SIZE_8           = 0x08                //8 Bytes
+const CMD_TAG_USER_ARRAY       = 0x6A
+
+const MAX_TOKENS               = 8
+
+main()
+{
+
+    new tokens[MAX_TOKENS]
+    new FILENAME_COUNTER[] = "contador_arla.txt"
+    new ticket = 0    //Sera el ultimo ticket generado + 1
+
+    if (FileExistCounter(FILENAME_COUNTER) == 1)
+    {
+        ticket = FileReadCounter(FILENAME_COUNTER)
+    }
+
+    SavePoint()
+
+    //Aqui se incrementa el proximo ticket
+    ticket++
+    
+    //Variables 4 bytes
+    tokens[0] = ticket
+    tokens[1] = GetVar(VEHICLE_ID)
+    tokens[2] = GetVar(FRENTISTA_ID)
+    tokens[3] = GetVar(TIME_START)
+    tokens[4] = GetVar(LEVEL_START)
+    tokens[5] = GetVar(TIME_END)
+    tokens[6] = GetVar(LEVEL_END)
+    tokens[7] = GetVar(STS_AUTHORIZED)
+
+    //Se hace la conversion a Little endian
+    for(new i = 0; i < MAX_TOKENS-1; i++)
+    {
+        tokens[i] = ConvertLE(tokens[i])
+        TagWriteValue(0x62+i, tokens[i])
+    }
+
+    //Persistimos el contador
+    if (FileWriteCounter(FILENAME_COUNTER, ticket) == -1)
+    {
+        Diagnostics("Error al persistir el ticket %d en el archivo %s", ticket, FILENAME_COUNTER)
+    }
+    SavePoint()
+}
+
+// ConvertLE()
+// Convierte un Int 4 bytes a Littel-Endian
+// ========================================
+ConvertLE( value )
+{
+  	new num[1]
+  	num[0] = value
+  	return num{0} | (num{1}<<8) | (num{2}<<16) | (num{3}<<24);
+}
+
+//Crea un archivo contador
+FileCreateCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return 1
+    return 0
+}
+//Escribe el nuevo valor del contador
+FileWriteCounter(file_name{}, value)
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = value
+    new write_bytes = FileWrite(file_name, data_buffer, 4, start_pos)
+    if (write_bytes == 4)
+        return value
+    return -1    
+}
+
+//Devuelve el valor actual de contador
+FileReadCounter(file_name{})
+{
+    new data_buffer[1]
+    new start_pos = 0
+    data_buffer[0] = 0
+    new read_bytes = FileRead(file_name, data_buffer, 4, start_pos)
+    if (read_bytes == 4)
+        return data_buffer[0]
+    return -1
+}
+
+//Comprueba si existe el contador persistente
+FileExistCounter(file_name{})
+{
+    new file_size = FileSize(file_name); //Trata de abrir el archivo
+    if (file_size == -1)
+    {
+        return 0 //Fail
+    }
+    return 1 //Exist
+}

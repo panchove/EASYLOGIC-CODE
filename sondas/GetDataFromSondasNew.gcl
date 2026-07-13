@@ -1,0 +1,102 @@
+const MAX_INT = 2147483647
+const MIN_INT = -2147483648
+const EOL = '\0'
+const CR = '\r'
+const LF = '\n'
+const PORT_RS485 = 2
+const PORT_BAUDS = 9600
+const PORT_READ_TIMEOUT = 3000
+const PORT_BUFFER_SIZE = 256
+const MAX_LEN_LINE = 64
+const MAX_TOKENS = 7
+const MAX_VARS = 5
+const MAX_VAR_SIZE = 4
+const CMD_TAG_USER_ARRAY = 0x6A
+const DATA_UNIVERSAL_STRUC = 0x7F
+const DATA_US_NUMBERS = 0x01
+const DATA_US_SIZE_4 = 0x04
+const MAX_PROBES_PER_GROUP = 1
+const MAX_SYMBOLS = 127
+const MAX_NUMBERS = 8
+const MAX_SONDAS = 4
+const MAX_SPACES = 20
+
+main() 
+{
+    Delay(3000)
+    new sonda[MAX_SONDAS][MAX_SPACES]
+    Init2DCharArray(sonda, MAX_SONDAS, MAX_SPACES, EOL)
+    FillSondaArray(sonda, MAX_SONDAS)
+}
+
+// Función genérica para inicializar un array
+// bidimensional de caracteres con un valor específico
+Init2DCharArray(charArray[][], rows, size, initialValue)
+{
+    for (new i = 0; i < rows; i++)
+        InitCharArray(charArray[i], size, initialValue)
+}
+
+// Llena el array de comandos de las sondas
+FillSondaArray(sonda[][], maxSondas)
+{
+    new sondaCmd[MAX_SPACES]
+    new result[MAX_SPACES*2]
+    new sondaSerial = 0
+    new len = 0
+
+    for (new i = 1; i <= maxSondas; i++) 
+    {
+
+        InitCharArray(sondaCmd, MAX_SPACES*2, EOL)
+        InitCharArray(result, MAX_SPACES, EOL)
+
+        sondaSerial = 0
+
+        switch(i)
+        {
+        case 1:
+            sondaSerial = GetVar(num_sonda1)    
+        case 2:
+            sondaSerial = GetVar(num_sonda2)    
+        case 3:
+            sondaSerial = GetVar(num_sonda3)    
+        case 4:
+            sondaSerial = GetVar(num_sonda4)    
+        }
+
+        Diagnostics("Valor de la variable num_sonda%d => %d", i, sondaSerial)
+
+        // Despliega el comando para la sonda
+        Itoa(sondaSerial, sondaCmd)
+        StrCat("M", sondaCmd, result)
+        Diagnostics("Comando Sonda = > %s", result)
+        // StrCat(result, CR, sondaCmd, MAX_SPACES)
+        // Diagnostics("Comando Sonda = > %s", sondaCmd)
+        // new len StrLen(sondaCmd)
+        // sondaCmd[len + 1] = EOL
+        // StrCopy(sondaCmd, sonda[i - 1])
+        // Diagnostics("Valor de la SONDA[%d] => %s", i-1, sonda[i - 1])
+    }
+}
+
+// Función genérica para inicializar un 
+// array de caracteres con un valor específico
+InitCharArray(charArray[], size, initialValue)
+{
+    for (new i = 0; i < size; i++)
+        charArray[i] = initialValue
+}
+
+// Copia una cadena de origen a una cadena de destino
+StrCopy(const src[], dest[])
+{
+    new i = 0
+    while (src[i] != EOL)
+    {
+        dest[i] = src[i]
+        i++
+    }
+    dest[i] = EOL
+}
+
