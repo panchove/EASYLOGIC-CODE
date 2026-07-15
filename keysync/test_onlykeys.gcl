@@ -1,0 +1,141 @@
+// ============================================================================
+// test_onlykeys.gcl — Prueba de gestión de llaves iButton en MicroSD
+// ============================================================================
+// Objetivo:
+//   Generar 4 llaves iButton ALEATORIAS de 4 bytes (8 hex) y gestionarlas en
+//   la MicroSD del controlador Galileosky usando los comandos nativos:
+//     KEYSIZE <n>  -> tamaño de llave en bytes (4)
+//     AddKey <key> -> agrega una llave a la MicroSD
+//     DelKey <i>   -> elimina la llave i-ésima (1-based) de la MicroSD
+//     KeyCount     -> cantidad de llaves en la MicroSD
+//
+// Dialecto: C-Like (EasyLogic/Pawn). Strings en `[]` (celdas, <string>);
+// la salida es con Diagnostics (sin %02X; se usa tabla hex manual).
+// Convención del repo: todo `forward` tiene su código abajo de main().
+// ============================================================================
+
+#include <string>
+
+// --- PROTOTIPOS (FORWARDS) ---
+forward RunCommand(cmd[], reply[], maxlen)
+forward KeyCountSD()
+forward ClearMicroSDKeys()
+forward GenRandomKey4B(dest[])
+forward ByteToHex(buffer[], pos, val)
+forward AppendStr(dest[], s1[], s2[])
+forward AppendInt(dest[], s1[], val)
+
+// --- GLOBALES ---
+const KEY_SIZE = 4          // iButton de 4 bytes / 8 hex
+const NUM_KEYS = 4
+new gReply[128]
+new gKeys[NUM_KEYS][16]     // 8 hex + null por llave
+
+main() {
+    new i = 0
+    new cmd[16]
+    new addcmd[32]
+    new delcmd[16]
+    new n = 0
+    new n2 = 0
+
+    Diagnostics(">>> INICIO PRUEBA LLAVES MicroSD (4 bytes) <<<")
+
+    // 1) Configurar tamaño de llave = 4 bytes
+    AppendInt(cmd, "KEYSIZE ", KEY_SIZE)
+    RunCommand(cmd, gReply, 128)
+    Diagnostics("KEYSIZE %d -> %s", KEY_SIZE, gReply)
+
+    // 2) Limpiar llaves existentes en MicroSD (evita llaves fantasma)
+    ClearMicroSDKeys()
+
+    // 3) Generar y agregar 4 llaves aleatorias de 4 bytes
+    for (i = 0; i < NUM_KEYS; i++) {
+        GenRandomKey4B(gKeys[i])
+        AppendStr(addcmd, "AddKey ", gKeys[i])
+        RunCommand(addcmd, gReply, 128)
+        Diagnostics("AddKey[%d] %s -> %s", i + 1, gKeys[i], gReply)
+        Delay(100)
+    }
+
+    // 4) Validar cantidad esperada
+    n = KeyCountSD()
+    Diagnostics("KeyCount MicroSD = %d (esperado %d)", n, NUM_KEYS)
+    if (n == NUM_KEYS) {
+        Diagnostics("PRUEBA OK: 4 llaves gestionadas en MicroSD")
+    } else {
+        Diagnostics("PRUEBA FALLIDA: cantidad inesperada")
+    }
+
+    // 5) Demostrar gestión: eliminar la última y recontar
+    AppendInt(delcmd, "DelKey ", n)
+    RunCommand(delcmd, gReply, 128)
+    Delay(50)
+    n2 = KeyCountSD()
+    Diagnostics("Tras DelKey %d -> KeyCount = %d", n, n2)
+
+    Diagnostics(">>> FIN PRUEBA LLAVES <<<")
+    return 0
+}
+
+// --- COMANDOS / UTILIDADES ---
+
+RunCommand(cmd[], reply[], maxlen) {
+    new i = 0
+    for (i = 0; i < maxlen; i++) reply[i] = 0
+    ExecCommand(cmd)
+    Delay(350)
+    return GetBinaryDataFromCommand(reply, maxlen)
+}
+
+KeyCountSD() {
+    RunCommand("KeyCount", gReply, 128)
+    return strval(gReply)
+}
+
+ClearMicroSDKeys() {
+    new n = 0
+    new i = 0
+    new dcmd[16]
+    RunCommand("KeyCount", gReply, 128)
+    n = strval(gReply)
+    Diagnostics("MicroSD llaves actuales: %d. Borrando...", n)
+    for (i = n; i >= 1; i--) {
+        AppendInt(dcmd, "DelKey ", i)
+        RunCommand(dcmd, gReply, 128)
+        Delay(50)
+    }
+}
+
+GenRandomKey4B(dest[]) {
+    new b = 0
+    new k = 0
+    new byte = 0
+    for (b = 0; b < 4; b++) {
+        byte = Rand(0, 255)
+        k = ByteToHex(dest, k, byte)
+    }
+    dest[k] = 0
+    return 0
+}
+
+ByteToHex(buffer[], pos, val) {
+    new hex_t[17] = "0123456789ABCDEF"
+    buffer[pos] = hex_t[(val >> 4) & 0x0F]
+    buffer[pos + 1] = hex_t[val & 0x0F]
+    return pos + 2
+}
+
+AppendStr(dest[], s1[], s2[]) {
+    strcopy(dest, s1)
+    strcat(dest, s2)
+    return 0
+}
+
+AppendInt(dest[], s1[], val) {
+    new tmp[12]
+    strcopy(dest, s1)
+    valstr(tmp, val)
+    strcat(dest, tmp)
+    return 0
+}

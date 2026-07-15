@@ -2,6 +2,3 @@
 .DS_Store
 *.swp
 *~
-
-# Stray empty scratch file
-keysync/test_onlykeys.gcl

@@ -12,7 +12,7 @@ que la extensión del archivo es solo una convención y no afecta la carga en el
 
 ## Empaquetado (VSIX)
 
-```
+```bash
 npm install -g @vscode/vsce
 vsce package
 code --install-extension clike-script-0.1.0.vsce

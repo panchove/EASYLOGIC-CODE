@@ -14,8 +14,9 @@ Detalle de la plataforma, lenguaje y pitfalls en [`docs/PLATAFORMA.md`](docs/PLA
 
 ## Estructura del repositorio
 
-Cada `*.gcl` es un **programa independiente** (no hay `#include` ni headers; no hay linker).
-Los scripts se comunican vía facilidades del dispositivo, no por llamadas a función:
+Cada `*.gcl` es un **programa independiente** (no hay linker). La mayoría son autocontenidos;
+solo 3 archivos usan `#include <string>` (ver §Convenciones). Los scripts se comunican
+vía facilidades del dispositivo, no por llamadas a función:
 
 - `honeywell_modbus/` — Polling Modbus RTU a sondas Honeywell CIU → Tags `0xB0–0xEF`.
 - `lepam/` — Protocolo de surtidor LEPAM (autorizar/iniciar/detener, RFID, totalizador).
@@ -63,8 +64,10 @@ No hay biblioteca común; los scripts se comunican por:
 - **Orden de definición**: define las funciones ANTES de `main()` o darán "función no encontrada".
 - **`%02X` no funciona en `Diagnostics`**: el formateador no soporta hex; usa tabla `hex_chars` manual.
 - **Tiempo**: usa `UNIX_TIME`, no `UTC_TIME` (no existe).
-- **`#include`**: este repo mantiene scripts autocontenidos por compatibilidad; no uses librerías
-  (`core`/`float`/`string`) salvo que el firmware objetivo sea ≥44.3 en 7X/modelo 10.
+- **`#include`**: la mayoría de scripts son autocontenidos; solo 3 archivos usan
+  `#include <string>` (`keysync/test_keysync.gcl`, `keysync/test_onlykeys.gcl`,
+  `xmt/xmt_reader_test.gcl`). Para scripts nuevos, evita `#include` — la compatibilidad
+  con firmware <44.3 lo requiere y el despliegue es copy-paste de un único archivo.
   Referencia: [`docs/LIBRERIAS-CLIKE.md`](docs/LIBRERIAS-CLIKE.md).
 
 ## Tests
