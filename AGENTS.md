@@ -76,6 +76,23 @@ No hay framework, `assert` ni mocks. Los `test_*.gcl`/`Test*.gcl` son programas 
 ejercitan código con datos fijos y muestran resultados vía `Diagnostics`. Se ejecutan
 cargando el script en el dispositivo y leyendo el log de consola.
 
+## Uso del grafo de conocimiento (codebase-memory-mcp)
+
+Este repositorio está indexado en el grafo de conocimiento para permitir consultas estructurales.
+En lugar de usar `grep`/`glob` para buscar definiciones, utilice las herramientas MCP:
+
+- `search_graph` – buscar funciones, clases, variables por nombre o consulta de lenguaje natural.
+- `trace_path` – rastrear quién llama a una función o qué llama una función.
+- `get_code_snippet` – leer el código fuente de una función dada su qualified name.
+- `get_architecture` – obtener una vista de alto nivel del proyecto.
+
+Para usarlas, invoque la herramienta `codebase-memory-mcp_*` desde el agente. Por ejemplo:
+- Buscar una función: `codebase-memory-mcp_search_graph(query="MakeDescriptor")`
+- Ver quién llama a una función: `codebase-memory-mcp_trace_path(function_name="MakeDescriptor", direction="inbound")`
+- Leer el código: `codebase-memory-mcp_get_code_snippet(qualified_name="pkg/smartank.MakeDescriptor")`
+
+Esto es especialmente útil para entender los mecanismos compartidos (variables globales, tags, archivos) sin leer todos los archivos.
+
 ## Referencias para validar el descriptor
 
 El encoding del descriptor universal (`MakeDescriptor`) está documentado offline en
